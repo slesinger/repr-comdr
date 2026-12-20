@@ -1,0 +1,19 @@
+[workspace]
+resolver = "3"
+members = ["crates/c64-hw", "crates/repr-godot"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+repository = "https://github.com/slesinger/repr-comdr"
+rust-version = "1.85"
+
+[workspace.dependencies]
+c64-hw = { path = "crates/c64-hw" }
+serde = { version = "1", features = ["derive"] }
+toml = "0.9"
+godot = { version = "0.5", features = ["api-4-7"] }
+
+[profile.dev.package."*"]
+opt-level = 2

@@ -1,0 +1,15 @@
+id = "002_blown_fuse"
+board = "250469"
+title = "Silent after a thunderstorm"
+customer = "It starts and BASIC works, but games have no sound at all."
+faults = [ { kind = "open", component = "F1" } ]
+background = """
+On 250469 the SID's +9 V VDD is derived from the 9 V AC supply, while the
+8565 VIC-II runs on 5 V only, so the picture survives a dead 9 V AC line.
+Blown internal fuses on 250469 are documented in repair logs. Still to verify
+on the schematic: what else hangs on 9 V AC (CIA TOD, user port, cassette).
+"""
+sources = [
+  "http://tech.guitarsite.de/c64_scope.html (+9 V for SID U9 pin 28 from 9 V AC)",
+  "https://retrorepairsandrefurbs.com/2021/08/01/commodore-64-assy-250469-board-repairs/ (boards #1, #3: fuse)",
+]

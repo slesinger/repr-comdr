@@ -1,0 +1,11 @@
+id = "003_dead_dram"
+board = "250469"
+title = "Black screen, chip gets hot"
+customer = "The screen is black. When I opened it, one of the chips was really hot."
+faults = [ { kind = "dead", component = "U11" } ]
+background = """
+Based on a documented repair: a 250469 with a black screen, where a Dead Test
+cartridge pointed at data bit 7 and one of the 41464 DRAMs had failed.
+U11 holds D4-D7. Failing 41464s on this board often run hot.
+"""
+sources = ["https://retrorepairsandrefurbs.com/2021/08/01/commodore-64-assy-250469-board-repairs/ (boards #2 and #5)"]

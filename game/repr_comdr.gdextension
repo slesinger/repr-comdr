@@ -1,0 +1,15 @@
+; Rust GDExtension built from crates/repr-godot (cargo build -p repr-godot).
+; Paths point into the Cargo target dir during development; export copies
+; the libraries into the package.
+[configuration]
+entry_symbol = "gdext_rust_init"
+compatibility_minimum = 4.5
+reloadable = false
+
+[libraries]
+linux.debug.x86_64 = "res://../target/debug/librepr_godot.so"
+linux.release.x86_64 = "res://../target/release/librepr_godot.so"
+windows.debug.x86_64 = "res://../target/debug/repr_godot.dll"
+windows.release.x86_64 = "res://../target/release/repr_godot.dll"
+macos.debug = "res://../target/debug/librepr_godot.dylib"
+macos.release = "res://../target/release/librepr_godot.dylib"

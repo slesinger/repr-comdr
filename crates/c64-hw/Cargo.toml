@@ -1,0 +1,12 @@
+[package]
+name = "c64-hw"
+description = "Component-level Commodore 64 hardware simulation with a fault layer (headless, WASM-capable)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+serde.workspace = true
+toml.workspace = true

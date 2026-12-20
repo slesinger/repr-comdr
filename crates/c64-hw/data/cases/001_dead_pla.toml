@@ -1,0 +1,12 @@
+id = "001_dead_pla"
+board = "250469"
+title = "Black screen after the summer"
+customer = "It worked fine last year. Now the power LED lights up, but the TV stays black."
+# Ground truth, hidden from the player.
+faults = [ { kind = "dead", component = "U8" } ]
+background = """
+The service manual's troubleshooting table lists the PLA among the chips to
+check for a blank screen on power-up. A dead PLA no longer selects the
+KERNAL ROM, so the CPU runs garbage.
+"""
+sources = ["Commodore C64/C64C Service Manual 314001-03, troubleshooting table ('Blank screen on power up')"]
