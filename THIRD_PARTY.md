@@ -11,6 +11,7 @@ when it is added. See [docs/LICENSING.md](docs/LICENSING.md) for the policy.
 | `serde`, `serde_core`, `serde_derive`, `serde_spanned` | Cargo dependency | https://crates.io | various | MIT OR Apache-2.0 | 2026-12-20 | transitive |
 | `toml`, `toml_datetime`, `toml_parser`, `toml_writer` | Cargo dependency | https://crates.io | various | MIT OR Apache-2.0 | 2026-12-20 | transitive |
 | `glam`, `libc`, `proc-macro2`, `quote`, `syn`, `heck`, `nanoserde`, `unicode-ident` | Cargo dependency | https://crates.io | various | MIT OR Apache-2.0 (unicode-ident also Unicode-3.0) | 2026-12-20 | transitive |
+| `indexmap`, `hashbrown`, `equivalent` | Cargo dependency | https://crates.io | various | MIT OR Apache-2.0 | 2026-12-20 | transitive (toml) |
 | `nanoserde-derive`, `venial`, `winnow` | Cargo dependency | https://crates.io | various | MIT | 2026-12-20 | transitive |
 | Godot Engine 4.8 | runtime, not in repo | https://godotengine.org | Godot Engine contributors | MIT | 2026-12-20 | editor/export templates installed separately |
 
