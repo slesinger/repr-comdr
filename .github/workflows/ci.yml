@@ -4,6 +4,12 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
+
+# A newer push to the same PR cancels the run still going: saves minutes.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   CARGO_TERM_COLOR: always
@@ -35,12 +41,16 @@ jobs:
         with:
           command: check licenses bans sources
 
+  # Windows and macOS minutes count 2x and 10x against the private repo's
+  # Actions quota, so these builds run only on main and by hand. Linux is
+  # covered on every PR by the Godot job, which builds the extension too.
   extension:
     name: GDExtension build (${{ matrix.os }})
+    if: github.event_name != 'pull_request'
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: [windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
