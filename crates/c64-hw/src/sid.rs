@@ -1,18 +1,32 @@
-//! Sound synthesis for the SID (6581/8580), written from scratch for
-//! repr-comdr from the published register description (MIT, no code from
-//! reSID or other emulators).
+//! Sound synthesis for the SID 8580, written from scratch for repr-comdr
+//! from the published register description, the data sheet and descriptions
+//! of measured chips (MIT, no code or tables from reSID or other emulators).
 //!
-//! The model is deliberately simple: three voices with a 24-bit phase
-//! accumulator, the four waveforms (combined waveforms = bitwise AND), the
-//! test bit, a 23-bit noise LFSR, ADSR envelopes with the datasheet times
-//! (linear segments), ring modulation, hard sync, the master volume and the
-//! multimode filter. The filter is a two-integrator state-variable filter
-//! whose integrators are set by the two external capacitors on CAP1A/B and
-//! CAP2A/B (C70/C71 on 250469): a cutoff proportional to 1/C, so a wrong,
-//! open, shorted or leaky capacitor changes the sound like on the real
-//! board. Not modelled: the envelope rate counter bug, combined waveform
-//! analogue behaviour, filter distortion and the differences between the
-//! 6581 and 8580 output stages; the cutoff curve is the linear 8580 one.
+//! The chip is clocked cycle by cycle at phi2:
+//!
+//! - [`wave`]: 24-bit accumulator, four waveforms, combined waveforms, the
+//!   23-bit noise register, test bit, ring modulation, hard sync.
+//! - [`envelope`]: the rate, exponential and envelope counters, with the
+//!   delay known as the ADSR bug.
+//! - [`filter`]: a two-integrator state-variable filter set by the two
+//!   external capacitors (C70/C71 on 250469): a cutoff proportional to 1/C,
+//!   so a wrong, open, shorted or leaky capacitor changes the sound like on
+//!   the real board.
+//! - [`output`]: the audio path of the board and the resampling.
+//!
+//! Approximated: combined waveforms (a model of bits pulling each other low,
+//! not sampled from a chip), the resonance curve, leakage times. Not
+//! modelled: filter distortion, EXT IN, and the 6581 with its other filter
+//! curve and strong DC offset (this board has the 8580).
+
+mod envelope;
+mod filter;
+pub mod output;
+mod wave;
+
+use envelope::Envelope;
+use filter::Filter;
+use wave::Wave;
 
 /// PAL system clock (phi2), Hz.
 pub const PAL_CLOCK_HZ: f64 = 985_248.0;
@@ -21,10 +35,14 @@ pub const PAL_CLOCK_HZ: f64 = 985_248.0;
 /// uses 470 pF; schematic 250469 Rev B note and the 8580 data sheet).
 pub const NOMINAL_FILTER_PF: u32 = 22_000;
 
-/// Cutoff range with the nominal capacitors, Hz, for FC = 0 and FC = 2047
-/// (data sheet: 30 Hz to 12 kHz).
-const FC_MIN_HZ: f64 = 30.0;
-const FC_MAX_HZ: f64 = 12_000.0;
+/// DC level at the input of the volume control, in units of one voice at
+/// full level. It makes samples played through `$D418` audible: loud on the
+/// 6581, faint on the 8580, where the offset is nearly gone (estimate).
+const VOLUME_DC: f32 = 0.1;
+
+/// Cycles the chip's internal data bus remembers the last byte (estimate,
+/// roughly half a second on the 8580).
+const BUS_HOLD_CYCLES: u32 = 500_000;
 
 /// One of the two filter capacitors as the SID sees it on its pins.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -49,68 +67,18 @@ impl FilterCap {
     };
 }
 
-/// Attack time for a full 0 -> 255 sweep in ms, per register value (datasheet).
-const ATTACK_MS: [f64; 16] = [
-    2.0, 8.0, 16.0, 24.0, 38.0, 56.0, 68.0, 80.0, 100.0, 250.0, 500.0, 800.0, 1000.0, 3000.0,
-    5000.0, 8000.0,
-];
-/// Decay and release take three times as long as attack.
-const DECAY_FACTOR: f64 = 3.0;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Stage {
-    Attack,
-    DecaySustain,
-    Release,
-}
-
-#[derive(Clone, Debug)]
-struct Voice {
-    acc: u32,
-    lfsr: u32,
-    env: f64,
-    stage: Stage,
-}
-
-impl Voice {
-    fn new() -> Self {
-        Voice {
-            acc: 0,
-            lfsr: 0x7F_FFF8,
-            env: 0.0,
-            stage: Stage::Release,
-        }
-    }
-
-    fn noise_out(&self) -> u32 {
-        let l = self.lfsr;
-        let bit = |n: u32, to: u32| ((l >> n) & 1) << to;
-        (bit(20, 11)
-            | bit(18, 10)
-            | bit(14, 9)
-            | bit(11, 8)
-            | bit(9, 7)
-            | bit(5, 6)
-            | bit(2, 5)
-            | bit(0, 4))
-            & 0xFFF
-    }
-
-    fn shift_noise(&mut self) {
-        let fb = ((self.lfsr >> 22) ^ (self.lfsr >> 17)) & 1;
-        self.lfsr = ((self.lfsr << 1) | fb) & 0x7F_FFFF;
-    }
-}
-
-/// SID sound generator. Feed it register writes, clock it, read samples.
+/// SID sound generator. Feed it register writes, clock it, read the level.
 #[derive(Clone, Debug)]
 pub struct Sid {
     regs: [u8; 32],
-    voices: [Voice; 3],
-    caps: [FilterCap; 2],
-    /// Filter state: band-pass and low-pass integrator outputs.
-    bp: f64,
-    lp: f64,
+    waves: [Wave; 3],
+    envelopes: [Envelope; 3],
+    filter: Filter,
+    /// Level of the output pin in the last cycle, about -1..1.
+    level: f32,
+    /// Last byte on the chip's internal data bus and how long it stays.
+    bus: u8,
+    bus_hold: u32,
 }
 
 impl Default for Sid {
@@ -123,212 +91,145 @@ impl Sid {
     pub fn new() -> Self {
         Sid {
             regs: [0; 32],
-            voices: [Voice::new(), Voice::new(), Voice::new()],
-            caps: [FilterCap::NOMINAL; 2],
-            bp: 0.0,
-            lp: 0.0,
+            waves: std::array::from_fn(|_| Wave::new()),
+            envelopes: std::array::from_fn(|_| Envelope::new()),
+            filter: Filter::new(),
+            level: 0.0,
+            bus: 0,
+            bus_hold: 0,
         }
     }
 
     /// The capacitors on CAP1A/CAP1B and CAP2A/CAP2B.
     pub fn set_filter_caps(&mut self, caps: [FilterCap; 2]) {
-        self.caps = caps;
+        self.filter.set_caps(caps);
     }
 
     /// A CPU write to SID register `reg` (0-31).
     pub fn write(&mut self, reg: u8, val: u8) {
         let reg = (reg & 0x1F) as usize;
-        if reg < 21 && reg % 7 == 4 {
-            let v = &mut self.voices[reg / 7];
-            let old_gate = self.regs[reg] & 1 != 0;
-            let gate = val & 1 != 0;
-            if gate && !old_gate {
-                v.stage = Stage::Attack;
-            } else if !gate && old_gate {
-                v.stage = Stage::Release;
-            }
-            if val & 0x08 != 0 {
-                v.acc = 0; // test bit holds the oscillator at zero
-            }
-        }
         self.regs[reg] = val;
+        self.remember(val);
+        if reg < 21 {
+            let (v, base) = (reg / 7, reg / 7 * 7);
+            let word = |lo: usize| u32::from(self.regs[lo]) | u32::from(self.regs[lo + 1]) << 8;
+            match reg - base {
+                0 | 1 => self.waves[v].freq = word(base),
+                2 | 3 => self.waves[v].pw = word(base + 2) & 0xFFF,
+                4 => {
+                    self.waves[v].set_ctrl(val);
+                    self.envelopes[v].set_gate(val & 1 != 0);
+                }
+                5 => self.envelopes[v].set_attack_decay(val),
+                _ => self.envelopes[v].set_sustain_release(val),
+            }
+            return;
+        }
+        match reg {
+            0x15 | 0x16 => self
+                .filter
+                .set_cutoff(u32::from(self.regs[0x15] & 0x07) | u32::from(self.regs[0x16]) << 3),
+            0x17 => self.filter.set_resonance(val >> 4),
+            _ => {}
+        }
     }
 
-    fn freq(&self, i: usize) -> u32 {
-        u32::from(self.regs[i * 7]) | (u32::from(self.regs[i * 7 + 1]) << 8)
+    /// A CPU read of SID register `reg` (0-31). Only the last four registers
+    /// drive the bus. The others are write-only: they return what the chip's
+    /// internal bus still remembers, the last byte written or read, then 0.
+    pub fn read(&mut self, reg: u8) -> u8 {
+        let val = match reg & 0x1F {
+            // POTX/POTY: no paddles on the control ports, the pots read as
+            // infinite resistance.
+            0x19 | 0x1A => 0xFF,
+            0x1B => self.osc3(),
+            0x1C => self.envelope(2),
+            _ if self.bus_hold > 0 => return self.bus,
+            _ => return 0,
+        };
+        self.remember(val);
+        val
     }
 
-    fn pulse_width(&self, i: usize) -> u32 {
-        u32::from(self.regs[i * 7 + 2]) | ((u32::from(self.regs[i * 7 + 3]) & 0x0F) << 8)
+    fn remember(&mut self, val: u8) {
+        self.bus = val;
+        self.bus_hold = BUS_HOLD_CYCLES;
     }
 
-    /// Advance by `cycles` clock cycles and return the output sample, -1..1.
-    pub fn clock(&mut self, cycles: u32) -> f32 {
-        let mode_vol = self.regs[0x18];
-        let vol = f64::from(mode_vol & 0x0F) / 15.0;
-        let voice3_off = mode_vol & 0x80 != 0;
-        let route = self.regs[0x17] & 0x07;
+    /// Advance by one phi2 cycle and return the level of the output pin,
+    /// about -1..1 (three voices at full level; resonance can exceed it).
+    pub fn clock(&mut self) -> f32 {
+        self.bus_hold = self.bus_hold.saturating_sub(1);
         // Oscillators first, all three, so sync and ring modulation see
         // their source voice at the same moment. Voice i is synced and ring
         // modulated by voice i-1 (voice 1 by voice 3).
-        let mut wrapped = [false; 3];
-        for (i, wrap) in wrapped.iter_mut().enumerate() {
-            let ctrl = self.regs[i * 7 + 4];
-            let freq = self.freq(i);
-            let v = &mut self.voices[i];
-            if ctrl & 0x08 == 0 {
-                let old = u64::from(v.acc);
-                let new = old + u64::from(freq) * u64::from(cycles);
-                // Noise is clocked on each rising edge of accumulator bit 19.
-                let edges = ((new + 0x8_0000) >> 20) - ((old + 0x8_0000) >> 20);
-                for _ in 0..edges.min(64) {
-                    v.shift_noise();
-                }
-                *wrap = new > 0xFF_FFFF;
-                v.acc = (new & 0xFF_FFFF) as u32;
-            }
+        for w in &mut self.waves {
+            w.clock();
         }
         for i in 0..3 {
-            let src = (i + 2) % 3;
-            if self.regs[i * 7 + 4] & 0x02 != 0 && wrapped[src] {
-                self.voices[i].acc = 0;
+            if self.waves[i].synced() && self.waves[(i + 2) % 3].msb_rose {
+                self.waves[i].acc = 0;
             }
         }
-        let msb = [0, 1, 2].map(|i| self.voices[i].acc & 0x80_0000 != 0);
-        let mut direct = 0.0;
-        let mut filtered = 0.0;
+        let msb = [0, 1, 2].map(|i: usize| self.waves[i].msb());
+        let mode_vol = self.regs[0x18];
+        let route = self.regs[0x17];
+        let (mut direct, mut filtered) = (0.0, 0.0);
         for i in 0..3 {
-            let ctrl = self.regs[i * 7 + 4];
-            let ad = self.regs[i * 7 + 5];
-            let sr = self.regs[i * 7 + 6];
-            let pw = self.pulse_width(i);
-            let v = &mut self.voices[i];
-            // Envelope.
-            let ms_per_cycle = 1000.0 / PAL_CLOCK_HZ * f64::from(cycles);
-            match v.stage {
-                Stage::Attack => {
-                    v.env += 255.0 * ms_per_cycle / ATTACK_MS[(ad >> 4) as usize];
-                    if v.env >= 255.0 {
-                        v.env = 255.0;
-                        v.stage = Stage::DecaySustain;
-                    }
-                }
-                Stage::DecaySustain => {
-                    let sustain = f64::from(sr >> 4) * 17.0;
-                    let step =
-                        255.0 * ms_per_cycle / (ATTACK_MS[(ad & 0x0F) as usize] * DECAY_FACTOR);
-                    v.env = (v.env - step).max(sustain.min(v.env));
-                }
-                Stage::Release => {
-                    let step =
-                        255.0 * ms_per_cycle / (ATTACK_MS[(sr & 0x0F) as usize] * DECAY_FACTOR);
-                    v.env = (v.env - step).max(0.0);
-                }
-            }
-            let wave = waveform(v, ctrl, pw, msb[(i + 2) % 3]);
-            let out = wave.map_or(0.0, |w| (f64::from(w) - 2048.0) / 2048.0 * (v.env / 255.0));
+            self.waves[i].select(msb[(i + 2) % 3]);
+            self.envelopes[i].clock();
+            let out = (f32::from(self.waves[i].out) - 2048.0) / 2048.0
+                * (f32::from(self.envelopes[i].level) / 255.0);
             if route & (1 << i) != 0 {
                 filtered += out;
-            } else if !(i == 2 && voice3_off) {
+            } else if !(i == 2 && mode_vol & 0x80 != 0) {
                 // 3OFF only disconnects voice 3 from the unfiltered path.
                 direct += out;
             }
         }
-        let mix = direct + self.filter(filtered, cycles, mode_vol);
-        (mix / 3.0 * vol) as f32
+        let mix = direct + self.filter.clock(filtered, mode_vol) + VOLUME_DC;
+        self.level = mix / 3.0 * f32::from(mode_vol & 0x0F) / 15.0;
+        self.level
     }
 
-    /// Cutoff the chip aims for (Hz) with nominal capacitors.
-    fn nominal_cutoff(&self) -> f64 {
-        let fc = (u32::from(self.regs[0x15]) & 0x07) | (u32::from(self.regs[0x16]) << 3);
-        FC_MIN_HZ + (FC_MAX_HZ - FC_MIN_HZ) * f64::from(fc) / 2047.0
-    }
-
-    /// One step of the state-variable filter over `cycles` clock cycles;
-    /// returns the sum of the selected outputs (low, band, high pass).
-    fn filter(&mut self, input: f64, cycles: u32, mode_vol: u8) -> f64 {
-        let dt = f64::from(cycles.max(1)) / PAL_CLOCK_HZ;
-        let base = self.nominal_cutoff();
-        // Integrator gain per step and leakage (fraction lost per step).
-        let integ = |cap: FilterCap| -> (f64, f64) {
-            match cap {
-                FilterCap::Shorted => (0.0, 1.0),
-                FilterCap::Present { pf, leak_ohms } => {
-                    let c = f64::from(pf.max(1));
-                    let f = base * f64::from(NOMINAL_FILTER_PF) / c;
-                    // Chamberlin coefficient; above ~1.4 the loop is
-                    // unstable, a real integrator just stops filtering.
-                    let g = (2.0 * (std::f64::consts::PI * f * dt).min(1.2).sin()).min(1.4);
-                    let leak = leak_ohms
-                        .map_or(0.0, |r| (dt / (f64::from(r.max(1)) * c * 1e-12)).min(1.0));
-                    (g, leak)
-                }
+    /// Advance by `cycles` and put the level of each into `out`.
+    pub fn run(&mut self, cycles: u32, out: &mut output::Output) {
+        let mut left = cycles;
+        if left > 2 && self.at_rest() {
+            // A silent chip, most of the time in this game: its level is
+            // steady and the counters can jump ahead.
+            for i in 0..3 {
+                self.waves[i].skip(left - 1);
+                self.envelopes[i].skip(left - 1);
             }
-        };
-        let (g1, leak1) = integ(self.caps[0]);
-        let (g2, leak2) = integ(self.caps[1]);
-        // Resonance: Q from 0.707 (RES = 0) to ~2.3 (RES = 15).
-        let res = f64::from(self.regs[0x17] >> 4);
-        let damp = 1.0 / (0.707 + res / 15.0 * 1.6);
-        let hp = input - self.lp - damp * self.bp;
-        self.bp = (self.bp + g1 * hp) * (1.0 - leak1);
-        self.lp = (self.lp + g2 * self.bp) * (1.0 - leak2);
-        self.bp = self.bp.clamp(-4.0, 4.0);
-        self.lp = self.lp.clamp(-4.0, 4.0);
-        let mut out = 0.0;
-        if mode_vol & 0x10 != 0 {
-            out += self.lp;
+            self.filter.settle();
+            self.bus_hold = self.bus_hold.saturating_sub(left - 1);
+            let level = self.clock();
+            out.push_many(level, left);
+            left = 0;
         }
-        if mode_vol & 0x20 != 0 {
-            out += self.bp;
+        for _ in 0..left {
+            out.push(self.clock());
         }
-        if mode_vol & 0x40 != 0 {
-            out += hp;
-        }
-        out
+    }
+
+    /// No voice sounds and none will before the next register write.
+    fn at_rest(&self) -> bool {
+        self.envelopes.iter().all(Envelope::at_rest)
+            && self.filter.at_rest()
+            && self.waves.iter().all(|w| w.can_skip() && !w.synced())
     }
 
     /// Envelope level of voice `i` (0-255), as register $1C reads for voice 3.
     pub fn envelope(&self, i: usize) -> u8 {
-        self.voices[i].env as u8
+        self.envelopes[i].level
     }
 
-    /// Register $1B (OSC3): the upper 8 bits of voice 3's waveform,
-    /// before the envelope. No waveform selected reads 0.
+    /// Register $1B (OSC3): the upper 8 bits of voice 3's waveform, before
+    /// the envelope.
     pub fn osc3(&self) -> u8 {
-        let msb1 = self.voices[1].acc & 0x80_0000 != 0;
-        let w = waveform(&self.voices[2], self.regs[18], self.pulse_width(2), msb1);
-        (w.unwrap_or(0) >> 4) as u8
+        (self.waves[2].out >> 4) as u8
     }
-}
-
-/// 12-bit waveform of voice `v` with control register `ctrl`; several
-/// selected = AND of them, none = `None`. `src_msb` is the accumulator MSB
-/// of the ring modulation source voice.
-fn waveform(v: &Voice, ctrl: u8, pw: u32, src_msb: bool) -> Option<u32> {
-    let acc = v.acc;
-    let mut wave: Option<u32> = None;
-    let mut and = |w: u32| wave = Some(wave.map_or(w, |x| x & w));
-    if ctrl & 0x10 != 0 {
-        // Ring modulation: the source voice's MSB inverts the fold.
-        let ring = ctrl & 0x04 != 0 && src_msb;
-        let t = if (acc & 0x80_0000 != 0) != ring {
-            !acc
-        } else {
-            acc
-        };
-        and((t >> 11) & 0xFFF);
-    }
-    if ctrl & 0x20 != 0 {
-        and(acc >> 12);
-    }
-    if ctrl & 0x40 != 0 {
-        and(if (acc >> 12) >= pw { 0xFFF } else { 0 });
-    }
-    if ctrl & 0x80 != 0 {
-        and(v.noise_out());
-    }
-    wave
 }
 
 #[cfg(test)]
@@ -346,8 +247,12 @@ mod tests {
         sid.write(0x04, wave | 1);
     }
 
+    /// `n` samples, one every 22 cycles, without the DC level of the pin.
     fn render(sid: &mut Sid, n: usize) -> Vec<f32> {
-        (0..n).map(|_| sid.clock(22)).collect()
+        let dc = VOLUME_DC / 3.0 * f32::from(sid.regs[0x18] & 0x0F) / 15.0;
+        (0..n)
+            .map(|_| (0..22).fold(0.0, |_, _| sid.clock()) - dc)
+            .collect()
     }
 
     #[test]
@@ -439,10 +344,10 @@ mod tests {
         // Shorted: the integrators hold nothing, the low pass is silent.
         let short = filtered_tone([FilterCap::Shorted, FilterCap::NOMINAL], 0xFF);
         assert!(short < 0.01, "short {short}");
-        // Heavy leak (1 k) acts like a short.
+        // A heavy leak acts like a short.
         let leaky = FilterCap::Present {
             pf: NOMINAL_FILTER_PF,
-            leak_ohms: Some(1000),
+            leak_ohms: Some(50),
         };
         assert!(filtered_tone([leaky, FilterCap::NOMINAL], 0xFF) < 0.05);
     }
@@ -473,5 +378,60 @@ mod tests {
             let out = render(&mut s, 3000);
             assert_ne!(out, plain, "bit {bit:#x}");
         }
+    }
+
+    #[test]
+    fn a_silent_chip_skips_to_the_same_state() {
+        let mut a = Sid::new();
+        for (reg, val) in [(0x01, 0x31), (0x04, 0x80), (0x0F, 0x77), (0x12, 0x20)] {
+            a.write(reg, val);
+        }
+        a.write(0x18, 0x0F);
+        let mut b = a.clone();
+        let mut out = output::Output::new(44_100.0);
+        assert!(a.at_rest());
+        for n in [3, 22, 1000, 50_000] {
+            a.run(n, &mut out);
+            for _ in 0..n {
+                b.clock();
+            }
+            assert_eq!(format!("{a:?}"), format!("{b:?}"), "{n} cycles");
+        }
+    }
+
+    #[test]
+    fn sync_resets_on_the_rising_msb_of_the_source() {
+        let mut s = Sid::new();
+        tone(&mut s, 0x22);
+        s.write(0x0F, 0x40); // voice 3 fast enough to reach its MSB soon
+        while !s.waves[2].msb_rose {
+            s.clock();
+        }
+        assert_eq!(s.waves[0].acc, 0);
+        assert!(s.waves[2].acc < 0x81_0000, "half way, not at the wrap");
+    }
+
+    #[test]
+    fn write_only_registers_return_the_last_byte_for_a_while() {
+        let mut s = Sid::new();
+        assert_eq!(s.read(0x00), 0);
+        s.write(0x18, 0x1F);
+        assert_eq!(s.read(0x04), 0x1F);
+        assert_eq!(s.read(0x19), 0xFF);
+        assert_eq!(s.read(0x18), 0xFF, "a read leaves its byte too");
+        for _ in 0..BUS_HOLD_CYCLES {
+            s.clock();
+        }
+        assert_eq!(s.read(0x18), 0);
+    }
+
+    #[test]
+    fn volume_register_samples_are_faint() {
+        let mut s = Sid::new();
+        s.write(0x18, 0x0F);
+        let high = s.clock();
+        s.write(0x18, 0x00);
+        let step = high - s.clock();
+        assert!(step > 0.01 && step < 0.1, "{step}");
     }
 }

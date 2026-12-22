@@ -13,7 +13,7 @@
 //! timing (the core counts cycles per instruction, the bus is sampled per
 //! access, not per half-cycle), the VIC-II renders text mode only and does
 //! not steal cycles, CIA timers A/B and registers without interrupts, SID
-//! sound from our own simple synth ([`crate::sid`]), open bus = last byte the CPU saw on the bus.
+//! sound from our own cycle by cycle model ([`crate::sid`]), open bus = last byte the CPU saw on the bus.
 
 use mos6502::cpu::CPU;
 use mos6502::instruction::Nmos6502;
@@ -26,7 +26,7 @@ pub use crate::cartridge::Cartridge;
 use crate::drive::{Drive, Pulls};
 use crate::firmware::Firmware;
 use crate::pla::{self, Lines, Target};
-use crate::sid::Sid;
+use crate::sid::{Sid, output::Output as SidOutput};
 use crate::sim::LogicLevel;
 
 /// PAL timing: 63 cycles per line, 312 lines per frame.
@@ -791,20 +791,8 @@ impl C64Bus {
                 if !w.sid {
                     return (0, 0);
                 }
-                match addr & 0x1F {
-                    // POTX/POTY: no paddles on the control ports, the pots
-                    // read as infinite resistance.
-                    0x19 | 0x1A => (0xFF, 0xFF),
-                    0x1B => {
-                        self.sound.catch_up(self.now);
-                        (self.sound.synth.osc3(), 0xFF)
-                    }
-                    0x1C => {
-                        self.sound.catch_up(self.now);
-                        (self.sound.synth.envelope(2), 0xFF)
-                    }
-                    _ => (0, 0), // write-only registers: open bus
-                }
+                self.sound.catch_up(self.now);
+                (self.sound.synth.read((addr & 0x1F) as u8), 0xFF)
             }
             0xD800..=0xDBFF => {
                 self.select(Some(Sig::Io));
@@ -1062,6 +1050,8 @@ pub struct Machine {
 /// bus so a read of OSC3/ENV3 sees the chip at the cycle of the read.
 struct SidSound {
     synth: Sid,
+    /// The board's audio path behind it.
+    output: SidOutput,
     /// Cycle the synth has been clocked up to.
     synth_cycle: u64,
     /// Cycle of the next audio sample (fractional).
@@ -1078,6 +1068,7 @@ impl SidSound {
         synth.set_filter_caps(caps);
         SidSound {
             synth,
+            output: SidOutput::new(f64::from(AUDIO_RATE)),
             synth_cycle: 0,
             next_sample: 0.0,
             audio: std::collections::VecDeque::new(),
@@ -1085,13 +1076,13 @@ impl SidSound {
         }
     }
 
-    /// Clock the synth up to cycle `to`, rendering the samples due before it.
+    /// Clock the synth up to cycle `to`, taking the samples due before it.
     fn catch_up(&mut self, to: u64) {
         let step = crate::sid::PAL_CLOCK_HZ / f64::from(AUDIO_RATE);
         while self.next_sample < to as f64 {
             let at = self.next_sample as u64;
-            let sample = self.synth.clock((at - self.synth_cycle) as u32);
-            self.synth_cycle = at;
+            self.advance(at);
+            let sample = self.output.sample(self.next_sample - at as f64);
             self.audio.push_back(sample);
             if self.recent.len() == RECENT_AUDIO {
                 self.recent.pop_front();
@@ -1099,13 +1090,17 @@ impl SidSound {
             self.recent.push_back(sample);
             self.next_sample += step;
         }
-        if to > self.synth_cycle {
-            // Between samples: advance the chip, the sample is not kept.
-            self.synth.clock((to - self.synth_cycle) as u32);
-            self.synth_cycle = to;
-        }
+        self.advance(to);
         let excess = self.audio.len().saturating_sub(AUDIO_BUFFER);
         self.audio.drain(..excess);
+    }
+
+    fn advance(&mut self, to: u64) {
+        if to > self.synth_cycle {
+            self.synth
+                .run((to - self.synth_cycle) as u32, &mut self.output);
+            self.synth_cycle = to;
+        }
     }
 }
 
@@ -1169,8 +1164,8 @@ impl Machine {
     }
 
     /// Sound rendered since the last call, mono, [`AUDIO_RATE`] Hz, -1..1.
-    /// Only the SID itself: whether it reaches the A/V socket is the
-    /// simulation's call.
+    /// The SID behind a healthy audio path: whether it reaches the A/V
+    /// socket is the simulation's call.
     pub fn take_audio(&mut self) -> Vec<f32> {
         self.cpu.memory.sound.audio.drain(..).collect()
     }
@@ -1543,6 +1538,7 @@ mod tests {
         bus.now += 3000;
         assert_eq!(bus.io_read(0xD41C).0, 0xFF, "ENV3 after the attack");
         bus.io_write(0xD412, 0x28); // test bit
+        bus.now += 4;
         assert_eq!(bus.io_read(0xD41B).0, 0, "test bit holds OSC3 at 0");
         assert_eq!(bus.io_read(0xD419).0, 0xFF, "POTX without paddles");
     }
