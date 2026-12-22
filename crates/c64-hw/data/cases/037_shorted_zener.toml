@@ -25,7 +25,7 @@ say = "The fuse is good, so follow the sound chip's supply. Measure U9 pin 28."
 
 [[hints]]
 to = "CR7"
-done = ["Q5 pin 2", "Q5 pin 3", "CR7 pin 2", "C66 pin 1"]
+done = ["Q5 pin 2", "Q5 pin 3", "CR7", "C66 pin 1"]
 say = "No 9 V. It comes from Q5. Measure what goes in, Q5 pin 2, and what controls it, Q5 pin 3."
 
 [[hints]]

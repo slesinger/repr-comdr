@@ -21,7 +21,7 @@ sources = [
 # What Petr says when the player calls him, in the order of the repair (see hints.rs).
 [[hints]]
 to = "Q1"
-done = ["CR2 pin 2", "Q1 pin 2", "C63 pin 1"]
+done = ["CR2", "Q1 pin 2", "C63 pin 1"]
 say = "Two datasettes can't both be bad. The motor is fed by transistor Q1 near the cassette port. Does Q1 get its supply on pin 2?"
 
 [[hints]]

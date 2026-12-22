@@ -13,7 +13,7 @@ The bridge rectifier CR2 makes DC out of the 9 V AC behind fuse F1. Its diodes
 have shorted and every new fuse blows at once. A shorted C63 behind the bridge
 gives the same symptom, and through the bad bridge even a good C63 reads
 almost zero ohms. The AC side tells them apart: with only the capacitor
-shorted, CR2 pin 1 to ground stays open; here it is a short too. Replace the
+shorted, F1 pin 2 to ground stays open; here it is a short too. Replace the
 bridge first, then the fuse. Blown fuses are documented on this board; this
 cause is a typical one, made up for the game.
 """
@@ -25,8 +25,8 @@ sources = [
 # What Petr says when the player calls him, in the order of the repair (see hints.rs).
 [[hints]]
 to = "CR2"
-done = ["Ohms CR2 pin 1", "Ohms F1 pin 2"]
-say = "Don't feed it a fifth fuse. Power off, ohmmeter to ground: look at the AC side of the bridge, CR2 pin 1."
+done = ["Ohms F1 pin 2", "Ohms CR2"]
+say = "Don't feed it a fifth fuse. Power off, ohmmeter to ground: look at the AC side of the bridge. The fuse holder is a handy place for that, F1 pin 2."
 
 [[hints]]
 to = "CR2"

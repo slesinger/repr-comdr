@@ -25,7 +25,7 @@ say = "Did anyone measure the supply before changing the chip? U9 pin 28 should 
 
 [[hints]]
 to = "Q5"
-done = ["Q5 pin 2", "Q5 pin 3", "CR7 pin 2"]
+done = ["Q5 pin 2", "Q5 pin 3", "CR7"]
 say = "Nothing. That voltage comes out of transistor Q5. Measure its other two legs, pins 2 and 3."
 
 [[hints]]

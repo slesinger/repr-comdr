@@ -34,7 +34,7 @@ say = "That is far more than 5 V! Switch it off. Replace the PSU first, or the n
 [[hints]]
 to = "U8"
 done = ["U4 pin 22", "U5 pin 20"]
-say = "Good, 5 V now. The machine is still black because the PLA is dead: check its ROM select at U4 pin 22, it hangs in the air."
+say = "Good, 5 V now. The machine is still black because the PLA is dead: check the ROM select it makes at U5 pin 20, it hangs in the air."
 
 [[hints]]
 to = "U8"

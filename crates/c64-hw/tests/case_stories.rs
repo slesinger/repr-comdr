@@ -142,7 +142,7 @@ fn logic_levels_lead_to_the_fault() {
         ("027", "U7", 21, Low),
         ("027", "U7", 22, Low),
         ("028", "U9", 27, Floating),
-        ("036", "U4", 22, Floating),
+        ("036", "U5", 20, Floating),
         ("040", "U6", 40, Low),
         ("040", "U23", 6, High),
         ("041", "U6", 40, Low),
@@ -182,12 +182,12 @@ fn ohms_and_junctions_lead_to_the_fault() {
         let r = off(id).measure_ohms_to_gnd(part, pin).unwrap();
         assert!(r.is_some_and(|r| r < 1.0), "{id} {part} pin {pin}: {r:?}");
     };
-    short("037", "CR7", 2);
-    short("039", "CR2", 1);
+    short("037", "Q5", 3);
+    short("039", "F1", 2);
     short("051", "Q1", 3);
     short("055", "CN7", 4);
     // 039: a shorted C63 alone would leave the AC side open (case 019).
-    assert_eq!(off("019").measure_ohms_to_gnd("CR2", 1), Ok(None));
+    assert_eq!(off("019").measure_ohms_to_gnd("F1", 2), Ok(None));
     let s = off("050");
     assert_eq!(s.measure_diode(("Q1", 3), ("Q1", 1)), Ok(None));
     // 051: with the zener out the short is gone, with Q2 out it stays.

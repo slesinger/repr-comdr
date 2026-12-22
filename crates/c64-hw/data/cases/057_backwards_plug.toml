@@ -24,7 +24,7 @@ sources = [
 # What Petr says when the player calls him, in the order of the repair (see hints.rs).
 [[hints]]
 to = "F1"
-done = ["U9 pin 28", "F1 pin 2", "CR2 pin 1", "Ohms F1 pin 1"]
+done = ["U9 pin 28", "F1 pin 2", "CR2", "Ohms F1 pin 1"]
 say = "Sound and tape motor both live on the 9 V AC. Something in front of them is gone. Look at the fuse."
 
 [[hints]]

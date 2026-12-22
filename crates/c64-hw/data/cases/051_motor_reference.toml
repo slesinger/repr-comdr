@@ -21,7 +21,7 @@ sources = [
 # What Petr says when the player calls him, in the order of the repair (see hints.rs).
 [[hints]]
 to = "CR1"
-done = ["Ohms Q1 pin 3", "Ohms CR1 pin 2", "Ohms Q2 pin 2", "Ohms R1 pin 2"]
+done = ["Ohms Q1 pin 3", "Ohms CR1", "Ohms Q2 pin 2", "Ohms R1"]
 say = "The transistor is new, so look at what controls it. Switch the power off and measure ohms to ground on its base, Q1 pin 3."
 
 [[hints]]

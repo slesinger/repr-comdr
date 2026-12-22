@@ -36,7 +36,7 @@ say = "Over 7 V. That is the murderer. Replace the PSU before you put a single n
 [[hints]]
 to = "U8"
 done = ["U4 pin 22", "U5 pin 20"]
-say = "Now for the victims. The cartridge stays black too, so check the chip selects from the PLA at U4 pin 22."
+say = "Now for the victims. The cartridge stays black too, so check the ROM select from the PLA at U5 pin 20."
 
 [[hints]]
 to = "U8"
