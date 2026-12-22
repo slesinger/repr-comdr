@@ -29,6 +29,9 @@ use crate::pla::{self, Lines, Target};
 use crate::sid::Sid;
 use crate::sim::LogicLevel;
 
+mod trace;
+pub use trace::{Edges, Level, VicBus};
+
 /// PAL timing: 63 cycles per line, 312 lines per frame.
 pub const CYCLES_PER_LINE: u64 = 63;
 pub const LINES_PER_FRAME: u64 = 312;
@@ -197,6 +200,18 @@ enum Sig {
     Io,
     Cia1,
     Cia2,
+    // Decoded from `Io` by address, see trace.rs.
+    VicCs,
+    SidCs,
+    ColorCs,
+    Io1,
+    Io2,
+    /// /CS of the BASIC+KERNAL ROM: U3 joins the two selects.
+    RomCs,
+    RamRw,
+    /// /PC of the CIAs.
+    Pc1,
+    Pc2,
 }
 
 const ALL_SELECTS: [Sig; 9] = [
@@ -235,6 +250,15 @@ fn sig_for_net(net: &str) -> Option<u8> {
         "IO" => Sig::Io,
         "CIA1_CS" => Sig::Cia1,
         "CIA2_CS" => Sig::Cia2,
+        "VIC_CS" => Sig::VicCs,
+        "SID_CS" => Sig::SidCs,
+        "COLOR_CS" => Sig::ColorCs,
+        "IO1" => Sig::Io1,
+        "IO2" => Sig::Io2,
+        "ROM_CS" => Sig::RomCs,
+        "RAM_RW" => Sig::RamRw,
+        "CIA1_PC" => Sig::Pc1,
+        "CIA2_PC" => Sig::Pc2,
         _ => return None,
     } as u8)
 }
@@ -502,6 +526,8 @@ pub struct C64Bus {
     /// Cycle count at the start of the current instruction.
     now: u64,
     activity: Activity,
+    /// The oscilloscope's memory.
+    trace: trace::Trace,
 }
 
 impl C64Bus {
@@ -599,6 +625,7 @@ impl C64Bus {
             open_bus: 0xFF,
             now: 0,
             activity: Activity::default(),
+            trace: trace::Trace::default(),
         }
     }
 
@@ -660,6 +687,7 @@ impl C64Bus {
         if !self.wiring.pla {
             return; // PLA outputs float
         }
+        self.trace.select(active);
         for s in ALL_SELECTS {
             self.activity.drive(s as u8, Some(s) != active);
         }
@@ -675,6 +703,8 @@ impl C64Bus {
             }
         }
         self.activity.drive(Sig::Rw as u8, !write);
+        self.record_selects(addr, write, self.trace.selected());
+        self.trace.access(self.now, addr, data, driven, write);
     }
 
     /// Read through the PLA decode. Returns (value, bits actually driven).
@@ -981,13 +1011,17 @@ impl Bus for C64Bus {
     fn irq_pending(&mut self) -> bool {
         self.sync_vic();
         self.cia1.sync(self.now);
-        (self.wiring.cia1 && self.cia1.irq()) || (self.wiring.vic && self.vic_irq())
+        let pulled = (self.wiring.cia1 && self.cia1.irq()) || (self.wiring.vic && self.vic_irq());
+        self.trace_irq(pulled);
+        pulled
     }
 
     /// CIA 2 and the RESTORE key share the /NMI line.
     fn nmi_pending(&mut self) -> bool {
         self.cia2.sync(self.now);
-        self.restore || (self.wiring.cia2 && self.cia2.irq())
+        let pulled = self.restore || (self.wiring.cia2 && self.cia2.irq());
+        self.trace_nmi(pulled);
+        pulled
     }
 
     fn get_byte(&mut self, address: u16) -> u8 {
@@ -1157,6 +1191,7 @@ impl Machine {
             if let Some(d) = &mut bus.drive {
                 d.step(self.cpu.cycles - before, pulls);
             }
+            bus.sample_lines(self.cpu.cycles);
             if self.cpu.cycles - self.frame_start >= CYCLES_PER_FRAME {
                 self.frame_start += CYCLES_PER_FRAME;
                 self.end_frame();
@@ -1211,8 +1246,14 @@ impl Machine {
             if bus.wiring.pla {
                 a.drive(Sig::Casram as u8, true);
                 a.drive(Sig::Casram as u8, false);
+                let vic = bus.vic_bus();
+                if vic.char_rom && vic.display {
+                    a.drive(Sig::Charom as u8, false);
+                    a.drive(Sig::Charom as u8, true);
+                }
             }
         }
+        bus.trace.end_frame();
         if self.history.len() == PROBE_WINDOW_FRAMES {
             self.history.pop_front();
         }
@@ -1232,7 +1273,9 @@ impl Machine {
                 low: a.low | b.low,
                 high: a.high | b.high,
             });
-        sig_for_net(net).map(|s| all.level(s))
+        sig_for_net(net)
+            .map(|s| all.level(s))
+            .or_else(|| self.probe_line(net))
     }
 
     /// RAM content as stored in the chips (debugging and tests).
@@ -1256,6 +1299,7 @@ impl Machine {
 
     /// Press (`down`) or release the key at keyboard matrix `column`, `row`.
     pub fn set_key(&mut self, column: usize, row: usize, down: bool) {
+        self.cpu.memory.trace.dirty = true;
         let bit = 1u8 << (row & 7);
         let k = &mut self.cpu.memory.keys[column & 7];
         if down {
@@ -1277,6 +1321,7 @@ impl Machine {
     /// Hold or let go of RESTORE.
     pub fn set_restore(&mut self, down: bool) {
         self.cpu.memory.restore = down;
+        self.cpu.memory.trace.dirty = true;
     }
 
     /// Colour RAM nibble at `index` (0-1023), as stored.
@@ -1743,6 +1788,16 @@ loop:   jmp loop
         m.run_frames(100); // 2 s
         let irqs = m.ram(0x02).wrapping_sub(before);
         assert!((118..=121).contains(&irqs), "{irqs} interrupts in 2 s");
+        // The scope sees them on /IRQ: 60 falling edges a second.
+        assert_eq!(m.probe("IRQ"), Some(LogicLevel::Pulsing));
+        let now = m.cycles() as f64;
+        let falls = m
+            .edges("IRQ")
+            .unwrap()
+            .iter()
+            .filter(|(t, l)| *l == Level::Low && *t > now - 985_248.0)
+            .count();
+        assert!((59..=61).contains(&falls), "{falls} falling edges in 1 s");
         for n in 1..=2 {
             m.set_restore(true);
             m.run_frames(2);

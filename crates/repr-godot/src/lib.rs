@@ -803,6 +803,36 @@ impl RepairBench {
         .unwrap_or_default()
     }
 
+    /// Like `scope`, but triggered by another pin, so that two channels show
+    /// the same moment.
+    #[func]
+    fn scope_triggered(
+        &self,
+        trigger: GString,
+        trigger_pin: i64,
+        designator: GString,
+        pin: i64,
+        window_s: f64,
+        columns: i64,
+    ) -> PackedVector2Array {
+        let (Some(s), Ok(trigger_pin), Ok(pin)) = (
+            self.sim.as_ref(),
+            u8::try_from(trigger_pin),
+            u8::try_from(pin),
+        ) else {
+            return PackedVector2Array::new();
+        };
+        s.scope_triggered(
+            (&trigger.to_string(), trigger_pin),
+            &designator.to_string(),
+            pin,
+            window_s,
+            columns.clamp(1, 2000) as usize,
+        )
+        .map(|tr| tr.iter().map(|(lo, hi)| Vector2::new(*lo, *hi)).collect())
+        .unwrap_or_default()
+    }
+
     /// Hooking the scope probe onto a pin costs like one probe reading.
     #[func]
     fn use_scope(&mut self, designator: GString, pin: i64) {

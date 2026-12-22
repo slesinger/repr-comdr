@@ -3,9 +3,10 @@
 # Every fact carries a source key (see [sources]). A component is marked
 # `verified = true` only when its designator AND part are confirmed by at
 # least two independent sources. A pin is backed by a source when it has
-# `src`; pins without `src` come from general datasheet knowledge and still
-# need checking against the datasheet/schematic. Pin lists are intentionally
-# partial: only what the cases need so far.
+# `src`; pins without `src` come from general datasheet knowledge, checked
+# against the net of the same pad in the KiCad replica. Every leg of every
+# chip and contact of every connector is listed; a leg without a trace has a
+# net of its own, NC_<part>_<pin>.
 #
 # Coordinates: millimetres, origin = rear-left corner of the PCB seen from the
 # component side, x to the right, y towards the front (keyboard edge); pos_mm
@@ -214,9 +215,10 @@ sources = ["sm", "wiki", "sch"]
 # ripple_v includes the load on C63.
 params = { ripple_v = 0.8 }
 pins = [
-  { number = 1, name = "AC", net = "9VAC",   src = "sch" },
-  { number = 2, name = "+",  net = "VUNREG", src = "sch" },
-  { number = 3, name = "-",  net = "GND",    src = "sch" },
+  { number = 1, name = "+",  net = "VUNREG", src = "kicad" },
+  { number = 2, name = "AC", net = "9VAC",   src = "kicad" },
+  { number = 3, name = "-",  net = "GND",    src = "kicad" },
+  { number = 4, name = "AC2", net = "9VAC",  src = "kicad" },
 ]
 
 # The two pump diodes CR3 and CR4 are one part here (CR4 fails with CR3);
@@ -231,10 +233,10 @@ verified = true
 sources = ["sm", "sch"]
 params = { ripple_v = 1.0 }
 pins = [
-  { number = 1, name = "AC",   net = "9VAC",   src = "sch" },
-  { number = 2, name = "BASE", net = "VUNREG", src = "sch" },
-  { number = 3, name = "OUT",  net = "VPUMP",  src = "sch" },
-  { number = 4, name = "PUMP", net = "PUMP",   src = "sch" },
+  { number = 1, name = "OUT",  net = "VPUMP",  src = "kicad" },
+  { number = 2, name = "PUMP", net = "PUMP",   src = "kicad" },
+  { number = 3, name = "AC",   net = "9VAC",   src = "sch" },
+  { number = 4, name = "BASE", net = "VUNREG", src = "sch" },
 ]
 
 # Electrolytic capacitors of the SID supply (sch values; sm and rtw list C66
@@ -301,8 +303,8 @@ params = { vz = 9.6 }
 # Biased from C66 through R100 1.8 k (sch).
 fed_from = "VPUMP"
 pins = [
-  { number = 1, name = "A", net = "GND", src = "sch" },
-  { number = 2, name = "K", net = "VZ",  src = "sch" },
+  { number = 1, name = "K", net = "VZ",  src = "sch" },
+  { number = 2, name = "A", net = "GND", src = "sch" },
 ]
 
 [[components]]
@@ -396,6 +398,12 @@ pins = [
   { number = 38, name = "R/W", net = "RW", src = "ds6510" },
   { number = 39, name = "PHI2",  net = "PHI2",  src = "gs" },
   { number = 40, name = "/RES",  net = "RESET", src = "gs" },
+  { number = 2, name = "RDY", net = "RDY", src = "kicad" },
+  { number = 3, name = "/IRQ", net = "IRQ", src = "kicad" },
+  { number = 4, name = "/NMI", net = "NMI", src = "kicad" },
+  { number = 5, name = "AEC", net = "CPU_AEC", src = "kicad" },
+  { number = 25, name = "P4", net = "CASS_SENSE", src = "kicad" },
+  { number = 26, name = "P3", net = "CASS_WRITE", src = "kicad" },
 ]
 
 [[components]]
@@ -410,7 +418,7 @@ sources = ["rr", "moc", "rrr", "bb"]
 pins = [
   { number = 12, name = "/CIA2", net = "CIA2_CS", src = "sch" },
   # Supply (sch: VSS 16, 33, 48; ds252535: VDD 64). Pin 17 /CLRM is tied to
-  # +5 V on this board (sch), kept off the list as it is not a supply.
+  # +5 V on this board (sch).
   { number = 16, name = "VSS", net = "GND", src = "sch" },
   { number = 33, name = "VSS", net = "GND", src = "sch" },
   { number = 48, name = "VSS", net = "GND", src = "sch" },
@@ -426,6 +434,56 @@ pins = [
   { number = 34, name = "/CIA1", net = "CIA1_CS", src = "sch" },
   { number = 44, name = "/ROML", net = "ROML", src = "gs" },
   { number = 50, name = "/ROMH", net = "ROMH", src = "gs" },
+  { number = 1, name = "A13", net = "A13", src = "kicad" },
+  { number = 2, name = "A14", net = "A14", src = "kicad" },
+  { number = 3, name = "A15", net = "A15", src = "kicad" },
+  { number = 4, name = "R/W", net = "RW", src = "kicad" },
+  { number = 5, name = "/LORAM", net = "LORAM", src = "kicad" },
+  { number = 6, name = "/HIRAM", net = "HIRAM", src = "kicad" },
+  { number = 7, name = "/CHAREN", net = "CHAREN", src = "kicad" },
+  { number = 8, name = "NMI", net = "NMI_DRV", src = "kicad" },
+  { number = 9, name = "RESTORE", net = "RESTORE", src = "kicad" },
+  { number = 10, name = "/VA14", net = "CIA2_PA0", src = "kicad" },
+  { number = 11, name = "/VA15", net = "CIA2_PA1", src = "kicad" },
+  { number = 14, name = "/BASIC", net = "BASIC_CS", src = "kicad" },
+  { number = 15, name = "/KERNAL", net = "KERNAL_CS", src = "kicad" },
+  { number = 17, name = "/CLRM", net = "+5V", src = "sch" },
+  { number = 23, name = "RAM R/W", net = "RAM_RW", src = "kicad" },
+  { number = 24, name = "MA6", net = "MA6", src = "kicad" },
+  { number = 25, name = "MA3", net = "MA3", src = "kicad" },
+  { number = 26, name = "MA0", net = "MA0", src = "kicad" },
+  { number = 27, name = "MA2", net = "MA2", src = "kicad" },
+  { number = 28, name = "MA4", net = "MA4", src = "kicad" },
+  { number = 29, name = "MA1", net = "MA1", src = "kicad" },
+  { number = 30, name = "MA5", net = "MA5", src = "kicad" },
+  { number = 31, name = "MA7", net = "MA7", src = "kicad" },
+  { number = 32, name = "N.C.", net = "NC_U8_32", src = "kicad" },
+  { number = 35, name = "/CAS", net = "CAS", src = "kicad" },
+  { number = 36, name = "/RAS", net = "RAS", src = "kicad" },
+  { number = 37, name = "PHI0", net = "PHI0", src = "kicad" },
+  { number = 38, name = "AEC", net = "AEC", src = "kicad" },
+  { number = 39, name = "BA", net = "BA", src = "kicad" },
+  { number = 40, name = "/VIC", net = "VIC_CS", src = "kicad" },
+  { number = 41, name = "VA6", net = "VA6", src = "kicad" },
+  { number = 42, name = "VA7", net = "VA7", src = "kicad" },
+  { number = 43, name = "/SID", net = "SID_CS", src = "kicad" },
+  { number = 45, name = "/IO2", net = "IO2", src = "kicad" },
+  { number = 46, name = "/EXROM", net = "EXROM", src = "kicad" },
+  { number = 47, name = "/GAME", net = "GAME", src = "kicad" },
+  { number = 49, name = "/IO1", net = "IO1", src = "kicad" },
+  { number = 51, name = "A0", net = "A0", src = "kicad" },
+  { number = 52, name = "A1", net = "A1", src = "kicad" },
+  { number = 53, name = "A2", net = "A2", src = "kicad" },
+  { number = 54, name = "A3", net = "A3", src = "kicad" },
+  { number = 55, name = "A4", net = "A4", src = "kicad" },
+  { number = 56, name = "A5", net = "A5", src = "kicad" },
+  { number = 57, name = "A6", net = "A6", src = "kicad" },
+  { number = 58, name = "A7", net = "A7", src = "kicad" },
+  { number = 59, name = "A8", net = "A8", src = "kicad" },
+  { number = 60, name = "A9", net = "A9", src = "kicad" },
+  { number = 61, name = "A10", net = "A10", src = "kicad" },
+  { number = 62, name = "A11", net = "A11", src = "kicad" },
+  { number = 63, name = "A12", net = "A12", src = "kicad" },
 ]
 
 [[components]]
@@ -460,8 +518,12 @@ pins = [
   { number = 17, name = "D5", net = "D5" },
   { number = 18, name = "D6", net = "D6" },
   { number = 19, name = "D7", net = "D7" },
-  { number = 22, name = "/CS", net = "KERNAL_CS", src = "gs" },
+  { number = 22, name = "/CS", net = "ROM_CS", src = "sch" },
   { number = 28, name = "VCC", net = "+5V" },
+  { number = 1, name = "VPP", net = "+5V", src = "kicad" },
+  { number = 20, name = "/OE", net = "GND", src = "kicad" },
+  { number = 26, name = "A13", net = "A14", src = "kicad" },
+  { number = 27, name = "/PGM", net = "+5V", src = "kicad" },
 ]
 
 [[components]]
@@ -497,6 +559,7 @@ pins = [
   { number = 17, name = "D7", net = "D7" },
   { number = 20, name = "/CS", net = "CHAROM_CS", src = "gs" },
   { number = 24, name = "VCC", net = "+5V" },
+  { number = 21, name = "CS2", net = "+5V", src = "kicad" },
 ]
 
 [[components]]
@@ -521,6 +584,34 @@ pins = [
   { number = 22, name = "DOT CLK", net = "DOTCLK", src = "gs" },
   { number = 39, name = "D7", net = "D7", src = "ds6567" },
   { number = 40, name = "VCC", net = "+5V" },
+  { number = 8, name = "/IRQ", net = "IRQ", src = "kicad" },
+  { number = 9, name = "LP", net = "LP", src = "kicad" },
+  { number = 10, name = "/CS", net = "VIC_CS", src = "kicad" },
+  { number = 11, name = "R/W", net = "RW", src = "kicad" },
+  { number = 12, name = "BA", net = "BA", src = "kicad" },
+  { number = 13, name = "VDD", net = "+5V", src = "kicad" },
+  { number = 14, name = "COLOR", net = "VIC_COLOR", src = "kicad" },
+  { number = 15, name = "SYNC/LUM", net = "VIC_LUM", src = "kicad" },
+  { number = 16, name = "AEC", net = "AEC", src = "kicad" },
+  { number = 17, name = "PHI0", net = "PHI0", src = "kicad" },
+  { number = 18, name = "/RAS", net = "RAS", src = "kicad" },
+  { number = 19, name = "/CAS", net = "CAS", src = "kicad" },
+  { number = 23, name = "A11", net = "A11", src = "kicad" },
+  { number = 24, name = "A0/A8", net = "MA0", src = "kicad" },
+  { number = 25, name = "A1/A9", net = "MA1", src = "kicad" },
+  { number = 26, name = "A2/A10", net = "MA2", src = "kicad" },
+  { number = 27, name = "A3/A11", net = "MA3", src = "kicad" },
+  { number = 28, name = "A4/A12", net = "MA4", src = "kicad" },
+  { number = 29, name = "A5/A13", net = "MA5", src = "kicad" },
+  { number = 30, name = "A6", net = "VA6", src = "kicad" },
+  { number = 31, name = "A7", net = "VA7", src = "kicad" },
+  { number = 32, name = "A8", net = "A8", src = "kicad" },
+  { number = 33, name = "A9", net = "A9", src = "kicad" },
+  { number = 34, name = "A10", net = "A10", src = "kicad" },
+  { number = 35, name = "D11", net = "D11", src = "kicad" },
+  { number = 36, name = "D10", net = "D10", src = "kicad" },
+  { number = 37, name = "D9", net = "D9", src = "kicad" },
+  { number = 38, name = "D8", net = "D8", src = "kicad" },
 ]
 
 [[components]]
@@ -531,7 +622,24 @@ pos_mm = [191.616, 91.432]  # KiCad replica
 size_mm = [5.72, 20.38]
 verified = true
 sources = ["rr", "moc", "gs"]
-pins = []
+pins = [
+  { number = 1, name = "N.C.", net = "NC_U20_1", src = "kicad" },
+  { number = 2, name = "GND", net = "GND", src = "kicad" },
+  { number = 3, name = "N.C.", net = "NC_U20_3", src = "kicad" },
+  { number = 4, name = "GND", net = "GND", src = "kicad" },
+  { number = 5, name = "N.C.", net = "NC_U20_5", src = "kicad" },
+  { number = 6, name = "DOT CLK", net = "DOTCLK", src = "kicad" },
+  { number = 7, name = "PAL/NTSC", net = "GND", src = "kicad" },
+  { number = 8, name = "COLOR CLK", net = "COLORCLK", src = "kicad" },
+  { number = 9, name = "GND", net = "GND", src = "kicad" },
+  { number = 10, name = "N.C.", net = "NC_U20_10", src = "kicad" },
+  { number = 11, name = "N.C.", net = "NC_U20_11", src = "kicad" },
+  { number = 12, name = "VCC", net = "+5V", src = "kicad" },
+  { number = 13, name = "XTAL2", net = "XTAL_2", src = "kicad" },
+  { number = 14, name = "XTAL1", net = "XTAL_1", src = "kicad" },
+  { number = 15, name = "VCC", net = "+5V", src = "kicad" },
+  { number = 16, name = "N.C.", net = "NC_U20_16", src = "kicad" },
+]
 
 [[components]]
 designator = "U9"
@@ -559,6 +667,18 @@ pins = [
   { number = 25, name = "VCC", net = "+5V" },
   { number = 27, name = "AUDIO OUT", net = "AUDIO", src = "sch" },
   { number = 28, name = "VDD", net = "+9V", src = "sch" },
+  { number = 5, name = "/RES", net = "RESET", src = "kicad" },
+  { number = 6, name = "PHI2", net = "PHI2", src = "kicad" },
+  { number = 7, name = "R/W", net = "RW", src = "kicad" },
+  { number = 8, name = "/CS", net = "SID_CS", src = "kicad" },
+  { number = 9, name = "A0", net = "A0", src = "kicad" },
+  { number = 10, name = "A1", net = "A1", src = "kicad" },
+  { number = 11, name = "A2", net = "A2", src = "kicad" },
+  { number = 12, name = "A3", net = "A3", src = "kicad" },
+  { number = 13, name = "A4", net = "A4", src = "kicad" },
+  { number = 23, name = "POT Y", net = "POT_Y", src = "kicad" },
+  { number = 24, name = "POT X", net = "POT_X", src = "kicad" },
+  { number = 26, name = "EXT IN", net = "SID_EXT_IN", src = "kicad" },
 ]
 
 [[components]]
@@ -599,6 +719,18 @@ pins = [
   { number = 28, name = "D5", net = "D5", src = "ds6526" },
   { number = 27, name = "D6", net = "D6", src = "ds6526" },
   { number = 26, name = "D7", net = "D7", src = "ds6526" },
+  { number = 18, name = "/PC", net = "CIA1_PC", src = "kicad" },
+  { number = 21, name = "/IRQ", net = "IRQ", src = "kicad" },
+  { number = 22, name = "R/W", net = "RW", src = "kicad" },
+  { number = 24, name = "/FLAG", net = "CASS_READ", src = "kicad" },
+  { number = 25, name = "PHI2", net = "PHI2", src = "kicad" },
+  { number = 34, name = "/RES", net = "RESET", src = "kicad" },
+  { number = 35, name = "RS3", net = "A3", src = "kicad" },
+  { number = 36, name = "RS2", net = "A2", src = "kicad" },
+  { number = 37, name = "RS1", net = "A1", src = "kicad" },
+  { number = 38, name = "RS0", net = "A0", src = "kicad" },
+  { number = 39, name = "SP", net = "SP1", src = "kicad" },
+  { number = 40, name = "CNT", net = "CNT1", src = "kicad" },
 ]
 
 [[components]]
@@ -639,12 +771,25 @@ pins = [
   { number = 28, name = "D5", net = "D5", src = "ds6526" },
   { number = 27, name = "D6", net = "D6", src = "ds6526" },
   { number = 26, name = "D7", net = "D7", src = "ds6526" },
+  { number = 18, name = "/PC", net = "CIA2_PC", src = "kicad" },
+  { number = 21, name = "/IRQ", net = "NMI", src = "kicad" },
+  { number = 22, name = "R/W", net = "RW", src = "kicad" },
+  { number = 24, name = "/FLAG", net = "FLAG2", src = "kicad" },
+  { number = 25, name = "PHI2", net = "PHI2", src = "kicad" },
+  { number = 34, name = "/RES", net = "RESET", src = "kicad" },
+  { number = 35, name = "RS3", net = "A3", src = "kicad" },
+  { number = 36, name = "RS2", net = "A2", src = "kicad" },
+  { number = 37, name = "RS1", net = "A1", src = "kicad" },
+  { number = 38, name = "RS0", net = "A0", src = "kicad" },
+  { number = 39, name = "SP", net = "SP2", src = "kicad" },
+  { number = 40, name = "CNT", net = "CNT2", src = "kicad" },
 ]
 
 # 2x 41464 (64K x 4) DRAM: U10 holds D0-D3, U11 holds D4-D7 (moc). Data pins
 # from the Rev B schematic: DQ1-DQ4 = pins 2, 3, 15, 17 (ds41464).
 # Multiplexed address pins A0-A7 (nets MA0-MA7, shared by both chips): from
-# the 41464 datasheet pinout only (one source, still to cross-check).
+# the 41464 datasheet pinout; the board swaps A0 and A6 (sch, kicad), which
+# the RAM does not mind.
 [[components]]
 designator = "U10"
 part = "41464 DRAM 64Kx4 (D0-D3)"
@@ -659,7 +804,7 @@ pins = [
   { number = 2,  name = "DQ1",  net = "D0",  src = "sch" },
   { number = 3,  name = "DQ2",  net = "D1",  src = "sch" },
   { number = 5,  name = "/RAS", net = "RAS", src = "gs" },
-  { number = 6,  name = "A6",   net = "MA6", src = "ds41464" },
+  { number = 6,  name = "A6",   net = "MA0", src = "sch" },
   { number = 7,  name = "A5",   net = "MA5", src = "ds41464" },
   { number = 8,  name = "A4",   net = "MA4", src = "ds41464" },
   { number = 9,  name = "VCC",  net = "+5V", src = "sch" },
@@ -667,11 +812,12 @@ pins = [
   { number = 11, name = "A3",   net = "MA3", src = "ds41464" },
   { number = 12, name = "A2",   net = "MA2", src = "ds41464" },
   { number = 13, name = "A1",   net = "MA1", src = "ds41464" },
-  { number = 14, name = "A0",   net = "MA0", src = "ds41464" },
+  { number = 14, name = "A0",   net = "MA6", src = "sch" },
   { number = 15, name = "DQ3",  net = "D2",  src = "sch" },
   { number = 16, name = "/CAS", net = "CASRAM_D", src = "sch" },
   { number = 17, name = "DQ4",  net = "D3",  src = "sch" },
   { number = 18, name = "VSS",  net = "GND", src = "sch" },
+  { number = 4, name = "/W", net = "RAM_RW", src = "kicad" },
 ]
 [[components]]
 designator = "U11"
@@ -687,7 +833,7 @@ pins = [
   { number = 2,  name = "DQ1",  net = "D4",  src = "sch" },
   { number = 3,  name = "DQ2",  net = "D5",  src = "sch" },
   { number = 5,  name = "/RAS", net = "RAS", src = "gs" },
-  { number = 6,  name = "A6",   net = "MA6", src = "ds41464" },
+  { number = 6,  name = "A6",   net = "MA0", src = "sch" },
   { number = 7,  name = "A5",   net = "MA5", src = "ds41464" },
   { number = 8,  name = "A4",   net = "MA4", src = "ds41464" },
   { number = 9,  name = "VCC",  net = "+5V", src = "sch" },
@@ -695,11 +841,12 @@ pins = [
   { number = 11, name = "A3",   net = "MA3", src = "ds41464" },
   { number = 12, name = "A2",   net = "MA2", src = "ds41464" },
   { number = 13, name = "A1",   net = "MA1", src = "ds41464" },
-  { number = 14, name = "A0",   net = "MA0", src = "ds41464" },
+  { number = 14, name = "A0",   net = "MA6", src = "sch" },
   { number = 15, name = "DQ3",  net = "D6",  src = "sch" },
   { number = 16, name = "/CAS", net = "CASRAM_D", src = "sch" },
   { number = 17, name = "DQ4",  net = "D7",  src = "sch" },
   { number = 18, name = "VSS",  net = "GND", src = "sch" },
+  { number = 4, name = "/W", net = "RAM_RW", src = "kicad" },
 ]
 
 # Glue logic (Rev B schematic, left sheet, legend "U22 7406, U23 74LS14,
@@ -723,6 +870,18 @@ sources = ["sm", "sch"]
 pins = [
   { number = 7,  name = "GND", net = "GND", src = "sch" },
   { number = 14, name = "VCC", net = "+5V", src = "sch" },
+  { number = 1, name = "1A", net = "+5V", src = "kicad" },
+  { number = 2, name = "1B", net = "NC_U3_2", src = "kicad" },
+  { number = 3, name = "1Y", net = "NC_U3_3", src = "kicad" },
+  { number = 4, name = "2A", net = "AEC", src = "kicad" },
+  { number = 5, name = "2B", net = "DMA", src = "kicad" },
+  { number = 6, name = "2Y", net = "CPU_AEC", src = "kicad" },
+  { number = 8, name = "3Y", net = "RDY", src = "kicad" },
+  { number = 9, name = "3A", net = "BA", src = "kicad" },
+  { number = 10, name = "3B", net = "DMA", src = "kicad" },
+  { number = 11, name = "4Y", net = "ROM_CS", src = "kicad" },
+  { number = 12, name = "4A", net = "KERNAL_CS", src = "kicad" },
+  { number = 13, name = "4B", net = "BASIC_CS", src = "kicad" },
 ]
 
 [[components]]
@@ -741,6 +900,14 @@ pins = [
   { number = 6,  name = "3Y",  net = "EXTRES",  src = "sch" },
   { number = 7,  name = "GND", net = "GND",     src = "sch" },
   { number = 14, name = "VCC", net = "+5V",     src = "sch" },
+  { number = 3, name = "2A", net = "CIA2_PA4", src = "kicad" },
+  { number = 4, name = "2Y", net = "CIA2_PA6", src = "kicad" },
+  { number = 8, name = "4Y", net = "ATN", src = "kicad" },
+  { number = 9, name = "4A", net = "CIA2_PA3", src = "kicad" },
+  { number = 10, name = "5Y", net = "NMI", src = "kicad" },
+  { number = 11, name = "5A", net = "NMI_DRV", src = "kicad" },
+  { number = 12, name = "6Y", net = "CIA2_PA7", src = "kicad" },
+  { number = 13, name = "6A", net = "CIA2_PA5", src = "kicad" },
 ]
 
 [[components]]
@@ -754,6 +921,18 @@ sources = ["sm"]
 pins = [
   { number = 7,  name = "VSS", net = "GND" },
   { number = 14, name = "VDD", net = "+5V" },
+  { number = 1, name = "1I/O", net = "D0", src = "kicad" },
+  { number = 2, name = "1O/I", net = "D8", src = "kicad" },
+  { number = 3, name = "2O/I", net = "D9", src = "kicad" },
+  { number = 4, name = "2I/O", net = "D1", src = "kicad" },
+  { number = 5, name = "2CTL", net = "AEC", src = "kicad" },
+  { number = 6, name = "3CTL", net = "AEC", src = "kicad" },
+  { number = 8, name = "3I/O", net = "D3", src = "kicad" },
+  { number = 9, name = "3O/I", net = "D11", src = "kicad" },
+  { number = 10, name = "4O/I", net = "D10", src = "kicad" },
+  { number = 11, name = "4I/O", net = "D2", src = "kicad" },
+  { number = 12, name = "4CTL", net = "AEC", src = "kicad" },
+  { number = 13, name = "1CTL", net = "AEC", src = "kicad" },
 ]
 
 [[components]]
@@ -768,6 +947,18 @@ sources = ["sm", "sch"]
 pins = [
   { number = 7,  name = "VSS", net = "GND", src = "sch" },
   { number = 14, name = "VDD", net = "+5V", src = "sch" },
+  { number = 1, name = "1I/O", net = "POT_BX", src = "kicad" },
+  { number = 2, name = "1O/I", net = "POT_X", src = "kicad" },
+  { number = 3, name = "2O/I", net = "POT_Y", src = "kicad" },
+  { number = 4, name = "2I/O", net = "POT_BY", src = "kicad" },
+  { number = 5, name = "2CTL", net = "CIA1_PA7", src = "kicad" },
+  { number = 6, name = "3CTL", net = "CIA1_PA6", src = "kicad" },
+  { number = 8, name = "3I/O", net = "POT_AX", src = "kicad" },
+  { number = 9, name = "3O/I", net = "POT_X", src = "kicad" },
+  { number = 10, name = "4O/I", net = "POT_Y", src = "kicad" },
+  { number = 11, name = "4I/O", net = "POT_AY", src = "kicad" },
+  { number = 12, name = "4CTL", net = "CIA1_PA6", src = "kicad" },
+  { number = 13, name = "1CTL", net = "CIA1_PA7", src = "kicad" },
 ]
 
 # Power-on reset capacitor: RP3 3.3 k charges it, U23 pin 5 reads it.
@@ -797,12 +988,20 @@ size_mm = [5.72, 17.84]
 verified = true
 sources = ["sm", "sch"]
 pins = [
-  { number = 1,  name = "1Y",  net = "TOD",      src = "sch" },
-  { number = 2,  name = "1A",  net = "TOD_IN",   src = "sch" },
+  { number = 1,  name = "1A",  net = "TOD_IN",   src = "kicad" },
+  { number = 2,  name = "1Y",  net = "TOD",      src = "kicad" },
   { number = 5,  name = "3A",  net = "RESET_RC", src = "sch" },
   { number = 6,  name = "3Y",  net = "RESET_N",  src = "sch" },
   { number = 7,  name = "GND", net = "GND",      src = "sch" },
   { number = 14, name = "VCC", net = "+5V",      src = "sch" },
+  { number = 3, name = "2A", net = "NC_U23_3", src = "kicad" },
+  { number = 4, name = "2Y", net = "NC_U23_4", src = "kicad" },
+  { number = 8, name = "4Y", net = "NC_U23_8", src = "kicad" },
+  { number = 9, name = "4A", net = "NC_U23_9", src = "kicad" },
+  { number = 10, name = "5Y", net = "RESTORE", src = "kicad" },
+  { number = 11, name = "5A", net = "RESTORE_RC", src = "kicad" },
+  { number = 12, name = "6Y", net = "NC_U23_12", src = "kicad" },
+  { number = 13, name = "6A", net = "NC_U23_13", src = "kicad" },
 ]
 
 # --- +5 V input filter and decoupling ---------------------------------------
@@ -837,8 +1036,8 @@ verified = true
 sources = ["sm", "sch"]
 params = { uf = 0.1, v_rated = 25.0 }
 pins = [
-  { number = 1, name = "1", net = "9VAC_IN", src = "sch" },
-  { number = 2, name = "2", net = "GND",     src = "sch" },
+  { number = 1, name = "1", net = "GND", src = "sch" },
+  { number = 2, name = "2", net = "9VAC_IN",     src = "sch" },
 ]
 
 [[components]]
@@ -903,8 +1102,8 @@ params = { vz = 6.8 }
 # Biased from 9V UNREG through R1 470 ohm (sch).
 fed_from = "VUNREG"
 pins = [
-  { number = 1, name = "A", net = "GND",        src = "sch" },
-  { number = 2, name = "K", net = "MOTOR_BASE", src = "sch" },
+  { number = 1, name = "K", net = "MOTOR_BASE", src = "sch" },
+  { number = 2, name = "A", net = "GND",        src = "sch" },
 ]
 
 [[components]]
@@ -962,8 +1161,8 @@ sources = ["sm", "sch"]
 params = { vz = 3.0 }
 fed_from = "9VAC"
 pins = [
-  { number = 1, name = "A", net = "GND",    src = "sch" },
-  { number = 2, name = "K", net = "TOD_IN", src = "sch" },
+  { number = 1, name = "K", net = "TOD_IN", src = "sch" },
+  { number = 2, name = "A", net = "GND",    src = "sch" },
 ]
 
 [[components]]
@@ -1009,8 +1208,8 @@ verified = true
 sources = ["sm", "sch"]
 params = { uf = 0.1, v_rated = 25.0 }
 pins = [
-  { number = 1, name = "1", net = "+5V", src = "sch" },
-  { number = 2, name = "2", net = "GND", src = "sch" },
+  { number = 1, name = "1", net = "GND", src = "sch" },
+  { number = 2, name = "2", net = "+5V", src = "sch" },
 ]
 
 [[components]]
@@ -1130,13 +1329,13 @@ verified = false
 sources = ["sm", "sch"]
 params = { uf = 0.1, v_rated = 25.0 }
 pins = [
-  { number = 1, name = "1", net = "+5V", src = "sch" },
-  { number = 2, name = "2", net = "GND", src = "sch" },
+  { number = 1, name = "1", net = "GND", src = "sch" },
+  { number = 2, name = "2", net = "+5V", src = "sch" },
 ]
 
 [[components]]
 designator = "C34"
-part = "Ceramic 0.1 uF, VIC light pen input LP (U7 pin 9, control port 1 BTNA/LP) to GND"
+part = "Ceramic 0.1 uF, +5V decoupling at VIC-II VDD (U7 pin 13)"
 kind = "capacitor"
 pos_mm = [161.267, 88.801]  # KiCad replica
 size_mm = [2.911, 7.853]
@@ -1144,7 +1343,7 @@ verified = true
 sources = ["sm", "sch"]
 params = { uf = 0.1, v_rated = 25.0 }
 pins = [
-  { number = 1, name = "1", net = "LP", src = "sch" },
+  { number = 1, name = "1", net = "+5V", src = "sch" },
   { number = 2, name = "2", net = "GND", src = "sch" },
 ]
 
@@ -1190,8 +1389,8 @@ verified = true
 sources = ["sm", "sch"]
 params = { uf = 0.1, v_rated = 25.0 }
 pins = [
-  { number = 1, name = "1", net = "AUD_IN", src = "sch" },
-  { number = 2, name = "2", net = "SID_EXT_IN", src = "sch" },
+  { number = 1, name = "1", net = "SID_EXT_IN", src = "sch" },
+  { number = 2, name = "2", net = "AUD_IN", src = "sch" },
 ]
 
 [[components]]
@@ -1236,12 +1435,12 @@ pins = [
   { number = 2, name = "2", net = "GND", src = "sch" },
 ]
 
-# R17 10 k + C59 4.7 uF/25 V (sm): power-on RC from +5 V into the U23
-# Schmitt inverter pin 11 (sch, left sheet, next to EXTRES). U23 pin 11
-# is not wired in the model yet; the net only carries the RC.
+# R17 10 k + C59 4.7 uF/25 V (sm): RC from +5 V into the U23 Schmitt inverter
+# pin 11 (sch, left sheet). The RESTORE key (CN1 pin 3, through L4) pulls it
+# down; U23 pin 10 -> U8 pin 9, U8 pin 8 -> U22 -> /NMI (sch, kicad).
 [[components]]
 designator = "R17"
-part = "Resistor 10 k, +5 V to the power-on RC at U23 pin 11 (with C59)"
+part = "Resistor 10 k, +5 V to the RESTORE key RC at U23 pin 11 (with C59)"
 kind = "resistor"
 pos_mm = [36.716, 126.742]  # KiCad replica
 size_mm = [4.725, 3.1]
@@ -1249,13 +1448,13 @@ verified = false
 sources = ["sch"]
 params = { ohms = 10000.0 }
 pins = [
-  { number = 1, name = "1", net = "+5V",       src = "sch" },
-  { number = 2, name = "2", net = "EXTRES_RC", src = "sch" },
+  { number = 1, name = "1", net = "RESTORE_RC",       src = "sch" },
+  { number = 2, name = "2", net = "+5V", src = "sch" },
 ]
 
 [[components]]
 designator = "C59"
-part = "Electrolytic 4.7 uF/25 V, power-on RC with R17 at U23 pin 11"
+part = "Electrolytic 4.7 uF/25 V, RESTORE key RC with R17 at U23 pin 11"
 kind = "capacitor"
 pos_mm = [47.791, 125.47]  # KiCad replica
 size_mm = [8.537, 5.997]
@@ -1263,7 +1462,7 @@ verified = true
 sources = ["sm", "sch"]
 params = { uf = 4.7, v_rated = 25.0, pullup_ohms = 10000.0 }
 pins = [
-  { number = 1, name = "+", net = "EXTRES_RC", src = "sch" },
+  { number = 1, name = "+", net = "RESTORE_RC", src = "sch" },
   { number = 2, name = "-", net = "GND", src = "sch" },
 ]
 
@@ -1275,8 +1474,6 @@ pins = [
 # - R19 10 ohm 1/2 W (sm; drawn beside the +5 V pole of SW1, next to C58):
 #   the scan does not show clearly where its right end goes. (R17 is with
 #   C59 above.)
-# - RP3 pins other than 3 (serial bus, user port, CIA), RP4 pins 2, 6, 8
-#   (cartridge lines), RP5 pins 2, 3, 5, 8: nets not modelled yet.
 # Positions: placeholders next to the related parts (not located on the photo).
 [[nets]]
 name = "Q2_BASE"
@@ -1309,7 +1506,7 @@ kind = "logic"
 name = "LP"
 kind = "logic"
 [[nets]]
-name = "EXTRES_RC"
+name = "RESTORE_RC"
 kind = "logic"
 [[nets]]
 name = "LORAM"
@@ -1345,8 +1542,8 @@ verified = true
 sources = ["sm", "sch"]
 params = { ohms = 1000.0 }
 pins = [
-  { number = 1, name = "1", net = "CASS_MOTOR_CTL", src = "sch" },
-  { number = 2, name = "2", net = "Q2_BASE",        src = "sch" },
+  { number = 1, name = "1", net = "Q2_BASE", src = "sch" },
+  { number = 2, name = "2", net = "CASS_MOTOR_CTL",        src = "sch" },
 ]
 
 [[components]]
@@ -1359,8 +1556,8 @@ verified = true
 sources = ["sm", "sch"]
 params = { ohms = 390.0 }
 pins = [
-  { number = 1, name = "1", net = "+5V",   src = "sch" },
-  { number = 2, name = "2", net = "LED_A", src = "sch" },
+  { number = 1, name = "1", net = "LED_A",   src = "sch" },
+  { number = 2, name = "2", net = "+5V", src = "sch" },
 ]
 
 [[components]]
@@ -1373,8 +1570,8 @@ verified = true
 sources = ["sm", "sch"]
 params = { ohms = 10000.0 }
 pins = [
-  { number = 1, name = "1", net = "AUDIO",   src = "sch" },
-  { number = 2, name = "2", net = "Q3_BASE", src = "sch" },
+  { number = 1, name = "1", net = "Q3_BASE",   src = "sch" },
+  { number = 2, name = "2", net = "AUDIO", src = "sch" },
 ]
 
 [[components]]
@@ -1417,8 +1614,8 @@ verified = true
 sources = ["sm", "sch"]
 params = { ohms = 560.0 }
 pins = [
-  { number = 1, name = "1", net = "9VAC",   src = "sch" },
-  { number = 2, name = "2", net = "TOD_IN", src = "sch" },
+  { number = 1, name = "1", net = "TOD_IN",   src = "sch" },
+  { number = 2, name = "2", net = "9VAC", src = "sch" },
 ]
 
 [[components]]
@@ -1430,12 +1627,15 @@ size_mm = [2.54, 20.32]
 verified = true
 sources = ["sm", "sch"]
 params = { ohms = 3300.0 }
-# Pins 2, 3, 5 and 8 (cassette sense, cartridge lines) are not modelled yet.
 pins = [
   { number = 1, name = "C", net = "+5V",    src = "sch" },
   { number = 4, name = "4", net = "LORAM",  src = "sch" },
   { number = 6, name = "6", net = "HIRAM",  src = "sch" },
   { number = 7, name = "7", net = "CHAREN", src = "sch" },
+  { number = 2, name = "2", net = "RW", src = "kicad" },
+  { number = 3, name = "3", net = "RW", src = "kicad" },
+  { number = 5, name = "5", net = "CASS_SENSE", src = "kicad" },
+  { number = 8, name = "8", net = "CASS_READ", src = "kicad" },
 ]
 
 [[components]]
@@ -1447,10 +1647,15 @@ size_mm = [20.32, 2.54]
 verified = true
 sources = ["sm", "sch"]
 params = { ohms = 3300.0 }
-# Only the reset timer pull-up (pin 3, charges C43) is modelled so far.
 pins = [
   { number = 1, name = "C", net = "+5V",      src = "sch" },
   { number = 3, name = "3", net = "RESET_RC", src = "sch" },
+  { number = 2, name = "2", net = "NMI", src = "kicad" },
+  { number = 4, name = "4", net = "FLAG2", src = "kicad" },
+  { number = 5, name = "5", net = "CNT1", src = "kicad" },
+  { number = 6, name = "6", net = "SP1", src = "kicad" },
+  { number = 7, name = "7", net = "CNT2", src = "kicad" },
+  { number = 8, name = "8", net = "SP2", src = "kicad" },
 ]
 
 [[nets]]
@@ -1468,8 +1673,8 @@ sources = ["sm", "sch"]
 params = { ohms = 100.0 }
 # Logic sees CASRAM and CASRAM_D as one signal (machine.rs, sim.rs).
 pins = [
-  { number = 1, name = "1", net = "CASRAM",   src = "sch" },
-  { number = 2, name = "2", net = "CASRAM_D", src = "sch" },
+  { number = 1, name = "1", net = "CASRAM_D",   src = "sch" },
+  { number = 2, name = "2", net = "CASRAM", src = "sch" },
 ]
 
 [[components]]
@@ -1487,6 +1692,10 @@ pins = [
   { number = 4, name = "4", net = "A14", src = "sch" },
   { number = 5, name = "5", net = "A13", src = "sch" },
   { number = 7, name = "7", net = "A12", src = "sch" },
+  { number = 2, name = "2", net = "IRQ", src = "kicad" },
+  { number = 6, name = "6", net = "GAME", src = "kicad" },
+  { number = 8, name = "8", net = "EXROM", src = "kicad" },
+  { number = 9, name = "9", net = "DMA", src = "kicad" },
 ]
 
 [[components]]
@@ -1500,13 +1709,16 @@ sources = ["sm", "sch"]
 params = { ohms = 1000.0 }
 pins = [
   { number = 1, name = "C", net = "+5V",    src = "sch" },
-  { number = 2, name = "2", net = "EXTRES", src = "sch" },
   { number = 3, name = "3", net = "RESET",  src = "sch" },
+  { number = 2, name = "2", net = "ATN", src = "kicad" },
+  { number = 4, name = "4", net = "CIA2_PA7", src = "kicad" },
+  { number = 5, name = "5", net = "EXTRES", src = "kicad" },
+  { number = 6, name = "6", net = "CIA2_PA6", src = "kicad" },
 ]
 
 # --- Connectors and the RF modulator (issue #89) ------------------------------
 # Pin assignments: sch, each checked against the net of the same pad in the
-# KiCad replica (kicad). Only pins on nets the model has are listed.
+# KiCad replica (kicad).
 # `pad` = contact name on the board where it is not the pin number. They stay
 # on the board (kind connector: no desoldering), but every pin can be measured.
 
@@ -1537,6 +1749,7 @@ pins = [
   { number = 15, name = "COL5", net = "CIA1_PA5", src = "sch" },
   { number = 14, name = "COL6", net = "CIA1_PA6", src = "sch" },
   { number = 20, name = "COL7", net = "CIA1_PA7", src = "sch" },
+  { number = 3, name = "/RESTORE", net = "RESTORE_RC", src = "kicad" },
 ]
 
 # Gold contacts on the board edge itself, numbers on top, letters below.
@@ -1566,6 +1779,13 @@ pins = [
   { number = 22, pad = "L", name = "PB7", net = "CIA2_PB7", src = "sch" },
   { number = 23, pad = "M", name = "PA2", net = "CIA2_PA2", src = "sch" },
   { number = 24, pad = "N", name = "GND", net = "GND", src = "sch" },
+  { number = 4, name = "CNT1", net = "CNT1", src = "kicad" },
+  { number = 5, name = "SP1", net = "SP1", src = "kicad" },
+  { number = 6, name = "CNT2", net = "CNT2", src = "kicad" },
+  { number = 7, name = "SP2", net = "SP2", src = "kicad" },
+  { number = 8, name = "/PC2", net = "CIA2_PC", src = "kicad" },
+  { number = 9, name = "ATN", net = "ATN", src = "kicad" },
+  { number = 14, pad = "B", name = "/FLAG2", net = "FLAG2", src = "kicad" },
 ]
 
 [[components]]
@@ -1583,6 +1803,12 @@ pins = [
   { number = 7, pad = "A", name = "GND", net = "GND", src = "sch" },
   { number = 8, pad = "B", name = "+5V", net = "+5V", src = "sch" },
   { number = 9, pad = "C", name = "MOTOR", net = "CASS_MOTOR", src = "sch" },
+  { number = 4, name = "READ", net = "CASS_READ", src = "kicad" },
+  { number = 5, name = "WRITE", net = "CASS_WRITE", src = "kicad" },
+  { number = 6, name = "SENSE", net = "CASS_SENSE", src = "kicad" },
+  { number = 10, pad = "D", name = "READ", net = "CASS_READ", src = "kicad" },
+  { number = 11, pad = "E", name = "WRITE", net = "CASS_WRITE", src = "kicad" },
+  { number = 12, pad = "F", name = "SENSE", net = "CASS_SENSE", src = "kicad" },
 ]
 
 [[components]]
@@ -1598,6 +1824,8 @@ pins = [
   { number = 4, name = "CLK", net = "CIA2_PA6", src = "sch" },
   { number = 5, name = "DATA", net = "CIA2_PA7", src = "sch" },
   { number = 6, name = "/RESET", net = "EXTRES", src = "sch" },
+  { number = 1, name = "/SRQ IN", net = "CASS_READ", src = "kicad" },
+  { number = 3, name = "ATN", net = "ATN", src = "kicad" },
 ]
 
 # Pin 3 sits behind C77; the model joins it to Q3's emitter (see R12).
@@ -1614,6 +1842,10 @@ pins = [
   { number = 3, name = "AUDIO OUT", net = "AUD_OUT", src = "sch" },
   { number = 5, name = "AUDIO IN", net = "AUD_IN", src = "sch" },
   { number = 8, name = "+5V", net = "+5V", src = "sch" },
+  { number = 1, name = "LUMINANCE", net = "LUM_OUT", src = "kicad" },
+  { number = 4, name = "COMPOSITE", net = "COMP_OUT", src = "kicad" },
+  { number = 6, name = "COLOR", net = "COLOR_OUT", src = "kicad" },
+  { number = 7, name = "N.C.", net = "NC_CN5_7", src = "kicad" },
 ]
 
 [[components]]
@@ -1661,6 +1893,14 @@ pins = [
   { number = 42, pad = "X", name = "A1", net = "A1", src = "sch" },
   { number = 43, pad = "Y", name = "A0", net = "A0", src = "sch" },
   { number = 44, pad = "Z", name = "GND", net = "GND", src = "sch" },
+  { number = 4, name = "/IRQ", net = "IRQ", src = "kicad" },
+  { number = 7, name = "/IO1", net = "IO1", src = "kicad" },
+  { number = 8, name = "/GAME", net = "GAME", src = "kicad" },
+  { number = 9, name = "/EXROM", net = "EXROM", src = "kicad" },
+  { number = 10, name = "/IO2", net = "IO2", src = "kicad" },
+  { number = 12, name = "BA", net = "BA", src = "kicad" },
+  { number = 13, name = "/DMA", net = "DMA", src = "kicad" },
+  { number = 26, pad = "D", name = "/NMI", net = "NMI", src = "kicad" },
 ]
 
 # Board side of the PSU plug, before L1 and the power switch.
@@ -1699,6 +1939,8 @@ pins = [
   { number = 6, name = "BUTTON", net = "CIA1_PA4", src = "sch" },
   { number = 7, name = "+5V", net = "+5V", src = "sch" },
   { number = 8, name = "GND", net = "GND", src = "sch" },
+  { number = 5, name = "POT Y", net = "POT_BY", src = "kicad" },
+  { number = 9, name = "POT X", net = "POT_BX", src = "kicad" },
 ]
 
 # Signals pass the EMI filters EM6-EM9 to the CIA1 port B; pin 6 direct.
@@ -1718,6 +1960,8 @@ pins = [
   { number = 6, name = "BUTTON", net = "CIA1_PB4", src = "sch" },
   { number = 7, name = "+5V", net = "+5V", src = "sch" },
   { number = 8, name = "GND", net = "GND", src = "sch" },
+  { number = 5, name = "POT Y", net = "POT_AY", src = "kicad" },
+  { number = 9, name = "POT X", net = "POT_AX", src = "kicad" },
 ]
 
 [[components]]
@@ -1748,4 +1992,9 @@ pins = [
   { number = 3, name = "GND", net = "GND", src = "sch" },
   { number = 8, name = "AUDIO", net = "AUD_OUT", src = "sch" },
   { number = 9, pad = "CASE", name = "CASE", net = "GND", src = "sch" },
+  { number = 2, name = "SYNC/LUM", net = "VIC_LUM", src = "kicad" },
+  { number = 4, name = "COLOR", net = "VIC_COLOR", src = "kicad" },
+  { number = 5, name = "COMPOSITE", net = "COMP_OUT", src = "kicad" },
+  { number = 6, name = "LUMINANCE", net = "LUM_OUT", src = "kicad" },
+  { number = 7, name = "COLOR OUT", net = "COLOR_OUT", src = "kicad" },
 ]

@@ -20,8 +20,8 @@ say = "Black screen, but the light is on? Plug in my kind of cartridge, the diag
 
 [[hints]]
 to = "U8"
-done = ["U4 pin 22", "U5 pin 20"]
-say = "Somebody has to select the chips. Put the logic probe on the KERNAL's chip select, U4 pin 22. On a running machine it pulses. If it floats, nobody drives it."
+done = ["U8 pin 15", "U8 pin 14", "U5 pin 20"]
+say = "Somebody has to select the chips. Put the logic probe on the KERNAL select where it is made, U8 pin 15. On a running machine it pulses. If it floats, nobody drives it. Not on the ROM itself: a gate of U3 sits in between and hides it."
 
 [[hints]]
 to = "U8"

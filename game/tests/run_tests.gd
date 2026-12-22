@@ -35,7 +35,7 @@ func _initialize() -> void:
 	b.set_power(true)
 	check(b.power_led(), "power LED on")
 	check(b.screen() == "black", "dead PLA gives black screen")
-	check(b.probe_logic("U4", 22) == "floating", "KERNAL /CS floating")
+	check(b.probe_logic("U8", 15) == "floating", "/KERNAL floats at the PLA")
 	check(absf(b.measure_dc("U6", 6) - 5.04) < 0.01, "CPU VCC 5.04 V (brick under ~0.5 A load)")
 	check(is_nan(b.measure_dc("U8", 99)), "unmodelled pin gives NAN")
 	check(is_nan(b.measure_ohms("C66", 1)), "no ohms reading while powered")
@@ -591,6 +591,23 @@ func _initialize() -> void:
 		var hit: Dictionary = scene._hit_ray(at_pin + Vector3(0, 0.2, 0), at_pin - Vector3(0, 0.01, 0))
 		scene._pick_hit(hit)
 		scene._scope_click(hit)
+	# Every leg of every chip and contact of every connector on the KiCad
+	# replica is a pin of the simulation, with something for the scope.
+	var blank := PackedStringArray()
+	var pins := 0
+	for part: String in scene.component_data:
+		if not (part.begins_with("U") or part.begins_with("CN") or part.begins_with("RP")):
+			continue
+		for pad in scene.board_model.footprints.get(part, {}).get("pads", []):
+			if pad.n in ["", "pe"]:  # shield lugs
+				continue
+			pins += 1
+			var n: int = scene.BoardModel.pin_for(scene.component_data[part], pad.n)
+			if n < 0 or scene.bench.scope(part, n, 1e-3, 100).size() != 100:
+				blank.append("%s/%s" % [part, pad.n])
+	check(pins > 500 and blank.is_empty(), "the scope works on all %d pins %s" % [pins, ", ".join(blank)])
+	var aec: PackedVector2Array = scene.bench.scope("U7", 16, 2e-6, 100)
+	check(aec == scene.bench.scope_triggered("U7", 16, "U8", 38, 2e-6, 100), "two probes on one net show the same moment")
 	await physics_frame
 	await physics_frame
 	click_pin.call("U6", phi)
@@ -778,8 +795,9 @@ func _initialize() -> void:
 	var user_port: Dictionary = scene.component_data["CN2"]
 	var pa2: int = scene.BoardModel.pin_for(user_port, "M")
 	check(scene._pin_label("CN2", pa2) == "M" and scene._pin_name("CN2", pa2) == "PA2", "user port contact M = PA2")
-	check(scene.BoardModel.pin_for(user_port, "4") == -1
-		and scene.board_model.pad_signal("CN2", "4") == "CNT1", "unmodelled contact 4 still named CNT1")
+	check(scene._pin_name("CN2", scene.BoardModel.pin_for(user_port, "4")) == "CNT1", "user port contact 4 = CNT1")
+	check(scene.BoardModel.pin_for(scene.component_data["SW1"], "6") == -1
+		and scene.board_model.pad_signal("SW1", "1") == "9V_AC1", "a pad outside the model keeps its name")
 	scene._select("CN2")
 	scene._part_menu(Vector2(500, 400), "CN2")
 	check(not scene.ui.menu.items.any(func(it: Dictionary) -> bool: return it.label in ["Desolder", "Replace"]),
