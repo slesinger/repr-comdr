@@ -1704,6 +1704,30 @@ func _cart_menu(pos: Vector2, page := 0) -> void:
 	_show_menu(pos, "Cartridge" if files.size() > 0 else "Cartridge\nno .crt\nfiles yet", items)
 
 
+## The buttons on a freezer cartridge; nothing without one in the port.
+func _freezer_items() -> Array[Dictionary]:
+	var items: Array[Dictionary] = []
+	if bench.cart_is_freezer():
+		var off := "" if bench.is_powered() else "Switch the power on first."
+		items.append(RadialMenu.item("Freeze", 0, "The cartridge's button: stop the program and open the freezer's menu.",
+			_on_freeze, off))
+		items.append(RadialMenu.item("Reset", 0, "The cartridge's button: restart the C64, its memory stays.",
+			_on_reset_button, off))
+	return items
+
+
+func _on_freeze() -> void:
+	bench.freeze_button(true)
+	ui.log.text = "Freeze pressed."
+	await get_tree().create_timer(0.15).timeout  # a finger's press
+	bench.freeze_button(false)
+
+
+func _on_reset_button() -> void:
+	bench.reset_button()
+	ui.log.text = "Reset pressed."
+
+
 func _cart_label(kind: String) -> String:
 	return {"diag": ui.cart, "sid": ui.sid_cart, "own": ui.own_cart}[kind].get_meta("label")
 
@@ -2593,6 +2617,7 @@ func _part_menu(pos: Vector2, d: String) -> void:
 	if d == "CN4":
 		items.append(_drive_item())
 	if d == "CN6":
+		items.append_array(_freezer_items())
 		if bench.has_cart():
 			items.append(RadialMenu.item("Pull the cartridge", -1, bench.cart_name(), _on_cart.bind(false), live))
 		items.append(RadialMenu.item("Another cartridge" if bench.has_cart() else "Plug in a cartridge", -1,
@@ -3767,9 +3792,9 @@ func _on_screen_right_click(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 
 
-## #112: zoom and sound of the TV.
+## #112: zoom and sound of the TV; a freezer's buttons are at hand here too.
 func _screen_menu(pos: Vector2) -> void:
-	var items: Array[Dictionary] = []
+	var items := _freezer_items()
 	for z in [2.0, 4.0]:
 		var now: bool = screen_zoom == z
 		items.append(RadialMenu.item("Normal size" if now else "Zoom %dx" % z, -1,

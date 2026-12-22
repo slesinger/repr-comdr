@@ -104,8 +104,8 @@ Odsouhlaseno Honzou 20. 12. 2026.
   Modelujeme poslední revizi krátké desky. Konkrétní revizi a osazení
   (čipy, hodnoty součástek) je při implementaci potřeba ověřit podle schémat a fotek desky.
 - Disková jednotka 1541-II je ve hře od #106 (vlastní implementace, bez DOS ROM).
-- Cartridge Nordic Power a Retro Replay jsou přesunuté do další fáze. Jejich firmware
-  se do repozitáře neukládá (stejně jako ROM Commodore).
+- Freezery Action Replay, Nordic Power a Retro Replay hra umí ze souborů hráče. Jejich
+  firmware se do repozitáře neukládá (stejně jako ROM Commodore).
 
 ### Úroveň simulace
 
