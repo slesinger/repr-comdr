@@ -1,0 +1,37 @@
+id = "039_shorted_bridge"
+board = "250469"
+title = "Four fuses in a week"
+customer = "It blows the fuse every time. I've used up four of them. Somebody told me to change the big capacitor, so I did. It still blows."
+difficulty = 4
+# The bridge rectifier is shorted and takes every fuse with it.
+faults = [
+  { kind = "short", component = "CR2" },
+  { kind = "open", component = "F1" },
+]
+background = """
+The bridge rectifier CR2 makes DC out of the 9 V AC behind fuse F1. Its diodes
+have shorted and every new fuse blows at once. A shorted C63 behind the bridge
+gives the same symptom, and through the bad bridge even a good C63 reads
+almost zero ohms. The AC side tells them apart: with only the capacitor
+shorted, CR2 pin 1 to ground stays open; here it is a short too. Replace the
+bridge first, then the fuse. Blown fuses are documented on this board; this
+cause is a typical one, made up for the game.
+"""
+sources = [
+  "https://retrorepairsandrefurbs.com/2021/08/01/commodore-64-assy-250469-board-repairs/ (boards #1 and #3: fuse)",
+  "https://www.zimmers.net/anonftp/pub/cbm/schematics/computers/c64/250469-rev.B-right-corrected2.gif (F1, CR2, C63)",
+]
+
+# What Petr says when the player calls him, in the order of the repair (see hints.rs).
+[[hints]]
+to = "CR2"
+done = ["Ohms CR2 pin 1", "Ohms F1 pin 2"]
+say = "Don't feed it a fifth fuse. Power off, ohmmeter to ground: look at the AC side of the bridge, CR2 pin 1."
+
+[[hints]]
+to = "CR2"
+say = "Almost zero already on the AC side, in front of the diodes. A bad capacitor behind them would not show there. The bridge is gone. Replace CR2."
+
+[[hints]]
+to = "F1"
+say = "The short is out of the way. Now a new fuse will live: replace F1."

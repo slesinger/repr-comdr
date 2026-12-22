@@ -1,0 +1,34 @@
+id = "028_dead_sid"
+board = "250469"
+title = "Somebody plugged the wrong cable"
+customer = "My son plugged a stereo into the wrong hole while it was on. There was a pop. The games still run but they are completely silent."
+difficulty = 2
+# The SID is dead although both its supplies are fine.
+faults = [ { kind = "dead", component = "U9" } ]
+background = """
+The SID is the chip with the most direct connection to the outside world, and
+it does not survive much. Unlike with a blown fuse, all its supplies are
+present here: 9 V on pin 28 and 5 V on pin 25. The diagnostic cartridge
+reports the SID as BAD, and the audio output, pin 27, never moves. One list of
+repaired machines has a SID killed by a short on the audio input.
+"""
+sources = [
+  "https://www.classic-computing.de/?p=794 (SID destroyed by shorting the audio input)",
+  "https://ist.uwaterloo.ca/~schepers/MJK/no_sound.html (no sound: fuse, transistor, CR7, SID)",
+  "https://retrotechwiki.com/Commodore_64C_Troubleshooting_Guide (check U9 pin 28 first)",
+]
+
+# What Petr says when the player calls him, in the order of the repair (see hints.rs).
+[[hints]]
+to = "U9"
+done = ["U9 pin 28"]
+say = "Silence is either the fuse and its 9 V, or the sound chip. Measure U9 pin 28."
+
+[[hints]]
+to = "U9"
+done = ["U9 pin 27", "Plug repr-comdr diagnostic cartridge", "Plug repr-comdr SID test cartridge"]
+say = "9 V is there. Does the chip answer at all? The diagnostic cartridge has a line for the SID, or put the logic probe on U9 pin 27."
+
+[[hints]]
+to = "U9"
+say = "It has its supplies and says nothing. Replace U9."

@@ -1,0 +1,34 @@
+id = "029_dead_kernal"
+board = "250469"
+title = "Only cartridges work"
+customer = "The screen is black when I switch it on. But when I plug in a game cartridge the game works perfectly!"
+difficulty = 2
+# The BASIC+KERNAL ROM is dead.
+faults = [ { kind = "dead", component = "U4" } ]
+background = """
+The KERNAL ROM holds the program the C64 starts with. With it dead the CPU
+reads nonsense and the picture is never switched on. A cartridge that brings
+its own start-up code does not need it and runs, which clears the CPU, RAM,
+VIC-II and PLA in one go. Cartridge works, machine does not: that is the
+classic sign of a ROM. A 250469 log lists its 251913 as replaced; that one got
+extremely hot.
+"""
+sources = [
+  "https://www.commodore.ca/manuals/funet/cbm/documents/repair/troubleshooting-c64.txt (KERNAL ROM: blank screen, cartridge works)",
+  "https://breadbox64.com/c64-repair-logs/commodore64c/assy-250469-rev-3-2/ (251913 at U4 replaced)",
+]
+
+# What Petr says when the player calls him, in the order of the repair (see hints.rs).
+[[hints]]
+to = "U4"
+done = ["Plug repr-comdr diagnostic cartridge"]
+say = "The customer has done half the work for you. Plug in the diagnostic cartridge and see if everything on it is OK."
+
+[[hints]]
+to = "U4"
+done = ["U4 pin 28", "U4 pin 22"]
+say = "All good with a cartridge, so what is missing is the machine's own program. That is U4. Check that it has 5 V on pin 28 and is selected on pin 22."
+
+[[hints]]
+to = "U4"
+say = "Powered, selected and still no program comes out. Replace U4."

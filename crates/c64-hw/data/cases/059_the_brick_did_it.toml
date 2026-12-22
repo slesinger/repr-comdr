@@ -1,0 +1,52 @@
+id = "059_the_brick_did_it"
+board = "250469"
+title = "It took everything with it"
+customer = "The lamp glowed brighter than usual, then the picture broke up. I tried it again a few times. Now it's black. And I want to use my old original power supply, please."
+difficulty = 5
+# The power supply with 7.2 V killed the PLA and the RAM.
+faults = [
+  { kind = "overvoltage", component = "PSU", volts = 7.2 },
+  { kind = "dead", component = "U8" },
+  { kind = "dead", component = "U10" },
+]
+background = """
+A regulator that has lost its ground can put more than 7 V on the 5 V line.
+The memory and the logic chips do not survive that for long. The first thing
+to fix is the supply itself, otherwise it kills the new parts as well. Then
+the PLA (even the cartridge stays black), and then the RAM, which the
+diagnostic cartridge finds once it runs. And the customer needs to hear that
+the old power supply goes to the bin. The combination is made up for the game.
+"""
+sources = [
+  "https://www.classic-computers.org.nz/forums/viewtopic.php?p=12591 (a regulator without ground reference can put out over 7 V; damage to RAM and SID)",
+  "https://forums.atariage.com/topic/259392-commodore-64-powers-on-but/page/2/ (overvoltage kills RAM and possibly other chips)",
+  "https://retrotechwiki.com/Commodore_64C_Troubleshooting_Guide (above 6 V the RAM is likely to die)",
+]
+
+# What Petr says when the player calls him, in the order of the repair (see hints.rs).
+[[hints]]
+to = "PSU"
+done = ["PSU pin 4", "CN7 pin 4", "SW1 pin 4", "U6 pin 6"]
+say = "A lamp that glows brighter? Do not switch it on more than you must. Measure the 5 V at CN7 pin 4."
+
+[[hints]]
+to = "PSU"
+say = "Over 7 V. That is the murderer. Replace the PSU before you put a single new chip in."
+
+[[hints]]
+to = "U8"
+done = ["U4 pin 22", "U5 pin 20"]
+say = "Now for the victims. The cartridge stays black too, so check the chip selects from the PLA at U4 pin 22."
+
+[[hints]]
+to = "U8"
+say = "It floats, the PLA is dead. Replace U8."
+
+[[hints]]
+to = "U10"
+done = ["Plug repr-comdr diagnostic cartridge"]
+say = "One down. Plug in the diagnostic cartridge, it should talk to you now."
+
+[[hints]]
+to = "U10"
+say = "It flashes for bit 0: the memory U10 has died as well. Replace U10. And throw that power supply away."

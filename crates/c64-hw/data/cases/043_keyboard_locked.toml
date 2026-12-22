@@ -1,0 +1,33 @@
+id = "043_keyboard_locked"
+board = "250469"
+title = "Not one key"
+customer = "It starts normally but the keyboard is completely dead. I plugged my joystick in while it was on. I've borrowed another keyboard, that one is dead too."
+difficulty = 3
+# CIA 1 input PB2 is shorted low and blocks the keyboard.
+faults = [ { kind = "stuck_pin", component = "U1", pin = 12, level = "low" } ]
+background = """
+One input of CIA 1, PB2, is shorted low by a discharge through the joystick
+port. To the computer it looks as if keys were held down all the time, and it
+never sees a new one. So a single bad pin silences the whole keyboard, while
+CIA 1 otherwise passes its test. Touching the pins of the joystick ports is a
+well-known way to damage this chip. The pin is made up for the game.
+"""
+sources = [
+  "https://forums.atariage.com/topic/273672-c64-is-posessed/ (keyboard gone mad, CIA U1 replaced; joystick port pins can kill it)",
+  "https://ist.uwaterloo.ca/~schepers/MJK/joystick.html (a row or column of the matrix stuck active: CIA 1)",
+]
+
+# What Petr says when the player calls him, in the order of the repair (see hints.rs).
+[[hints]]
+to = "U1"
+done = ["Plug test harness", "U1 pin 12"]
+say = "Two keyboards can't both be dead. Plug in the test harness, start the diagnostic cartridge and look at the line KEYBOARD PORT."
+
+[[hints]]
+to = "U1"
+done = ["U1 pin 12"]
+say = "Bit 2 is bad on the board itself. Put the logic probe on that line, U1 pin 12."
+
+[[hints]]
+to = "U1"
+say = "It is held low with nobody touching a key. The chip is damaged. Replace U1."

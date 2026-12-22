@@ -1,0 +1,33 @@
+id = "046_rom_bit"
+board = "250469"
+title = "One bit wrong"
+customer = "Black screen, but my chess cartridge still works. I tried pressing on all the chips, no change."
+difficulty = 3
+# The KERNAL ROM delivers a wrong data bit.
+faults = [ { kind = "stuck_pin", component = "U4", pin = 16, level = "high" } ]
+background = """
+The KERNAL ROM still answers, but its data output D4 is always 1. Every other
+instruction is wrong and the machine crashes before it can switch the picture
+on. The ROM has 5 V and is selected, so a quick check finds nothing. The
+cartridge proves the rest of the machine good: that leaves U4. The pin is made
+up for the game.
+"""
+sources = [
+  "https://www.commodore.ca/manuals/funet/cbm/documents/repair/troubleshooting-c64.txt (KERNAL ROM: blank screen, cartridge works)",
+  "https://breadbox64.com/c64-repair-logs/commodore64c/assy-250469-rev-4-3 (black screen: U4 251913 among the replaced chips)",
+]
+
+# What Petr says when the player calls him, in the order of the repair (see hints.rs).
+[[hints]]
+to = "U4"
+done = ["Plug repr-comdr diagnostic cartridge"]
+say = "A cartridge works? Then plug in the diagnostic one and see that RAM and both CIAs are OK."
+
+[[hints]]
+to = "U4"
+done = ["U4 pin 28", "U4 pin 22", "Try U4 in another C64"]
+say = "All OK. So the machine is fine and only its own program is not. Check U4: supply on pin 28, select on pin 22."
+
+[[hints]]
+to = "U4"
+say = "It is powered and it is being read, and still the machine crashes. What comes out must be wrong. Replace U4."

@@ -1,0 +1,34 @@
+id = "049_runaway_tape"
+board = "250469"
+title = "The tape won't stop"
+customer = "As soon as I press PLAY the tape runs, even before I type LOAD. It never stops after the game is loaded either, so I miss the next one."
+difficulty = 3
+# Transistor Q2 no longer switches the cassette motor off.
+faults = [ { kind = "open", component = "Q2" } ]
+background = """
+The cassette motor is switched the other way round from what you would expect:
+Q2 conducts while the motor should stand still and takes the base voltage away
+from Q1. With Q2 open nobody stops Q1, and the motor gets its 6 V all the
+time. The CPU does its part, its pin 24 is high. Compare Q2 pin 3 (high,
+switched on) with Q2 pin 2, which should then be near zero. A typical failure
+worked out from the schematic, not one documented repair.
+"""
+sources = [
+  "https://www.zimmers.net/anonftp/pub/cbm/schematics/computers/c64/250469-rev.B-right-corrected2.gif (Q1, Q2, CR1, R1, R3: cassette motor)",
+  "https://www.eevblog.com/forum/repair/c-64-weirdness/msg2126287/ (forum analysis of the same circuit on a 250469)",
+]
+
+# What Petr says when the player calls him, in the order of the repair (see hints.rs).
+[[hints]]
+to = "Q2"
+done = ["Q1 pin 1", "CN3 pin 3"]
+say = "The motor has its own little supply on the board. At READY it must be off: measure Q1 pin 1."
+
+[[hints]]
+to = "Q2"
+done = ["Q2 pin 3", "Q2 pin 2"]
+say = "6 V, it is on all the time. Q2 is there to switch it off. Measure its base, pin 3, and its collector, pin 2."
+
+[[hints]]
+to = "Q2"
+say = "The base is driven and the collector does not go down. Q2 is open. Replace Q2."

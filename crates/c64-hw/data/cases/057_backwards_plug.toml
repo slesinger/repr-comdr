@@ -1,0 +1,50 @@
+id = "057_backwards_plug"
+board = "250469"
+title = "The plug went in backwards"
+customer = "I built a test plug from the internet and put it in the wrong way round. There was a spark. Now there's no sound, no disk drive and the tape doesn't turn."
+difficulty = 5
+# Fuse, 7406 and a burned trace after one wrong plug.
+faults = [
+  { kind = "open", component = "F1" },
+  { kind = "dead", component = "U22" },
+  { kind = "open_trace", component = "CN4", pin = 5 },
+]
+background = """
+Follows a documented accident: a loopback plug inserted backwards blew the
+fuse, killed the 7406 U22 and burned a trace at the serial port. The fuse
+explains the missing sound and the tape motor. The serial port has two faults
+at once, so a new 7406 alone does not bring the drive back: the DATA trace at
+CN4 has to be bridged too. In the original the protection diodes of the port
+had suffered as well; the game does not have them yet.
+"""
+sources = [
+  "https://retrorepairsandrefurbs.com/2021/08/01/commodore-64-assy-250469-board-repairs/ (board #1: loopback plug backwards; fuse, trace at the serial port, 7406 U22, diodes)",
+]
+
+# What Petr says when the player calls him, in the order of the repair (see hints.rs).
+[[hints]]
+to = "F1"
+done = ["U9 pin 28", "F1 pin 2", "CR2 pin 1", "Ohms F1 pin 1"]
+say = "Sound and tape motor both live on the 9 V AC. Something in front of them is gone. Look at the fuse."
+
+[[hints]]
+to = "F1"
+say = "Blown, no surprise. Replace F1 and the sound comes back."
+
+[[hints]]
+to = "U22"
+done = ["Plug repr-comdr diagnostic cartridge", "U22 pin 14", "Touch U22"]
+say = "Now the disk drive. CIA 2 first, with the diagnostic cartridge. If it is OK, the spark went into the driver behind it."
+
+[[hints]]
+to = "U22"
+say = "CIA 2 is good. The 7406 sits between it and the socket, and it took the hit. Replace U22."
+
+[[hints]]
+to = "CN4"
+done = ["Magnify CN4", "Ohms CN4 pin 5"]
+say = "Still no drive? A spark that kills a chip can burn copper too. Take the magnifier to the serial socket CN4."
+
+[[hints]]
+to = "CN4"
+say = "The trace at CN4 pin 5 has burned through. Solder a wire bridge to that pin."

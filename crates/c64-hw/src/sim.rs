@@ -88,6 +88,22 @@ pub struct Symptoms {
     /// Every key works (CIA 1 alive, no stuck keyboard port pin). Only
     /// meaningful when the machine reaches READY.
     pub keyboard: bool,
+    /// A disk drive on the serial port answers. Only meaningful at READY.
+    pub disk: bool,
+    /// The motor of a datasette on the cassette port. Only meaningful at
+    /// READY.
+    pub tape: TapeMotor,
+}
+
+/// What the motor of a connected datasette does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TapeMotor {
+    /// Stands still at READY and runs when the computer wants it to.
+    Ok,
+    /// Never gets its supply.
+    Dead,
+    /// Runs all the time while PLAY is down.
+    AlwaysOn,
 }
 
 impl Symptoms {
@@ -96,6 +112,8 @@ impl Symptoms {
         screen: Screen::Ready,
         audio: Audio::Ok,
         keyboard: true,
+        disk: true,
+        tape: TapeMotor::Ok,
     };
 }
 
@@ -143,6 +161,8 @@ const V5_DAMAGE: f32 = 5.7;
 const REGULATOR_DROPOUT: f32 = 2.0;
 /// Forward drop of one silicon diode; a bridge conducts through two.
 const DIODE_DROP: f32 = 0.7;
+/// The datasette's motor (6 V) no longer pulls the tape evenly below this.
+const MOTOR_MIN_V: f32 = 5.0;
 /// Mains frequency: ripple of the rectified 9 V AC (PAL machines, 50 Hz).
 const MAINS_HZ: f32 = 50.0;
 /// 74LS14 positive-going threshold (typical, TI SN74LS14 data sheet).
@@ -637,10 +657,24 @@ impl Simulation {
                     .iter()
                     .any(|p| p.name.ends_with('Y') && p.net == "EXTRES")
             })
-            .is_none_or(alive);
+            .is_none_or(alive)
+            && !self.serial_socket_cut();
         w.harness = self.harness;
         w.sid_filter = self.sid_filter_caps();
         w
+    }
+
+    /// A signal contact of the serial socket (CN4) is off the board: nothing
+    /// plugged in there can talk.
+    fn serial_socket_cut(&self) -> bool {
+        self.board
+            .components_of(ComponentKind::Connector)
+            .filter(|c| ["CLK", "DATA"].iter().all(|n| c.pin_named(n).is_some()))
+            .any(|c| {
+                c.pins
+                    .iter()
+                    .any(|p| p.name != "GND" && self.has_cold_joint(&c.designator, p.number))
+            })
     }
 
     /// The SID's two filter capacitors as the chip sees them: the capacitor
@@ -1236,18 +1270,7 @@ impl Simulation {
                 let Some((k, _)) = get(v, "K") else {
                     return;
                 };
-                let feed = c
-                    .fed_from
-                    .as_ref()
-                    .and_then(|n| v.get(n).copied())
-                    .unwrap_or(0.0);
-                let vz = if short || self.caps_on(&k).short || self.base_pulled_low(&k, v) {
-                    0.0
-                } else if open {
-                    feed
-                } else {
-                    feed.min(c.param("vz", f32::MAX))
-                };
+                let vz = self.zener_volts(c, v, self.base_pulled_low(&k, v));
                 v.insert(k, vz);
             }
             ComponentKind::Npn => {
@@ -1276,6 +1299,45 @@ impl Simulation {
         }
     }
 
+    /// Voltage across a zener reference; `pulled_low`: a transistor switch
+    /// on the same net conducts.
+    fn zener_volts(&self, c: &ComponentDef, v: &HashMap<String, f32>, pulled_low: bool) -> f32 {
+        let Some(k) = c.pin_named("K").map(|p| p.net.as_str()) else {
+            return 0.0;
+        };
+        // A shorted transistor across the reference holds it down for good.
+        let shorted_switch = self.board.components_of(ComponentKind::Npn).any(|q| {
+            self.is_short(&q.designator)
+                && q.pin_named("C").is_some_and(|p| p.net == k)
+                && q.pin_named("E")
+                    .and_then(|p| self.board.net(&p.net))
+                    .is_some_and(|n| n.kind == NetKind::Gnd)
+        });
+        if self.is_short(&c.designator) || self.caps_on(k).short || pulled_low || shorted_switch {
+            return 0.0;
+        }
+        // Fed through a bias resistor (R100, R1): nothing without it.
+        let feed = c
+            .fed_from
+            .as_ref()
+            .filter(|n| !self.resistor_open(n, k))
+            .and_then(|n| v.get(n).copied())
+            .unwrap_or(0.0);
+        if self.is_open(&c.designator) {
+            feed
+        } else {
+            feed.min(c.param("vz", f32::MAX))
+        }
+    }
+
+    /// The resistor between these two nets is open (or out of the board).
+    fn resistor_open(&self, a: &str, b: &str) -> bool {
+        self.board.components_of(ComponentKind::Resistor).any(|r| {
+            let on = |n: &str| r.pins.iter().any(|p| p.net == n);
+            on(a) && on(b) && self.is_open(&r.designator)
+        })
+    }
+
     /// A grounded-emitter NPN switch (Q2 on 250469) with its collector on
     /// `net` shorts the zener reference there to ground while it conducts.
     /// Its base follows a CPU port bit; simplification: the bit reads high
@@ -1289,7 +1351,9 @@ impl Simulation {
             if !on_net || self.is_open(&q.designator) {
                 return false;
             }
-            self.is_short(&q.designator) || self.cpu_port_high(v)
+            let base = q.pin_named("B").map_or("", |p| p.net.as_str());
+            self.is_short(&q.designator)
+                || (self.cpu_port_high(v) && !self.resistor_open("CASS_MOTOR_CTL", base))
         })
     }
 
@@ -1504,7 +1568,7 @@ impl Simulation {
         } else if self.is_open(&buf.designator) || !collector_ok {
             // Emitter resistor pulls the dead stage to ground.
             LogicLevel::Low
-        } else if self.sid_sound() {
+        } else if self.sid_sound() && !self.resistor_open("AUDIO", "Q3_BASE") {
             LogicLevel::Pulsing
         } else {
             LogicLevel::Low
@@ -1531,6 +1595,52 @@ impl Simulation {
             screen: self.screen(),
             audio: self.audio(),
             keyboard: self.keyboard_ok(),
+            disk: self.disk_ok(),
+            tape: self.tape_motor(),
+        }
+    }
+
+    /// A disk drive on the serial port answers: the machine is up, CIA 2 and
+    /// the bus drivers work and no serial line is stuck or cut.
+    pub fn disk_ok(&self) -> bool {
+        if !self.powered || self.screen() != Screen::Ready {
+            return false;
+        }
+        let w = self.wiring();
+        // CIA 2 port A: PA3-PA5 drive ATN, CLK, DATA; PA6, PA7 read them.
+        w.cia2 && w.serial && w.cia_port_stuck[1].0 & 0xF8 == 0
+    }
+
+    /// The supply of the datasette's motor: off at READY (CPU port bit P5
+    /// high, Q2 on 250469 conducts), about 6 V once the program drops P5.
+    /// Boards without the driver modelled have a good one.
+    pub fn tape_motor(&self) -> TapeMotor {
+        let Some((driver, out)) = self.board.components_of(ComponentKind::Npn).find_map(|q| {
+            let e = q.pin_named("E").filter(|p| p.net == "CASS_MOTOR")?;
+            Some((q, e.net.as_str()))
+        }) else {
+            return TapeMotor::Ok;
+        };
+        let v = self.voltages();
+        let volts = |net: &str| v.get(net).copied().unwrap_or(0.0);
+        if volts(out) > 1.0 {
+            return TapeMotor::AlwaysOn;
+        }
+        let net = |n: &str| driver.pin_named(n).map_or("", |p| p.net.as_str());
+        let reference = self
+            .board
+            .components_of(ComponentKind::Zener)
+            .find(|z| z.pin_named("K").is_some_and(|p| p.net == net("B")));
+        let base = reference.map_or(0.0, |z| self.zener_volts(z, &v, false));
+        let running = if self.is_open(&driver.designator) {
+            0.0
+        } else {
+            (base - driver.param("vbe", 0.65)).min(volts(net("C")) - driver.param("vce_sat", 0.2))
+        };
+        if running >= MOTOR_MIN_V {
+            TapeMotor::Ok
+        } else {
+            TapeMotor::Dead
         }
     }
 
@@ -1557,6 +1667,9 @@ impl Simulation {
         if let Some(l) = self.machine.as_ref().and_then(|m| m.probe(net)) {
             return l;
         }
+        if let Some(l) = self.stuck_port_level(net) {
+            return l;
+        }
         let driven_by_pla = |active: bool| {
             if !self.pla_ok() {
                 LogicLevel::Floating
@@ -1575,7 +1688,8 @@ impl Simulation {
             "RAS" | "CAS" => LogicLevel::High,
             // R9 passes the SID output on to Q3's base.
             "AUDIO" | "Q3_BASE" => {
-                if self.sid_sound() {
+                let cut = net == "Q3_BASE" && self.resistor_open("AUDIO", net);
+                if self.sid_sound() && !cut {
                     LogicLevel::Pulsing
                 } else {
                     LogicLevel::Floating
@@ -1627,6 +1741,30 @@ impl Simulation {
             "ROML" | "ROMH" => driven_by_pla(false),
             _ => LogicLevel::Floating,
         }
+    }
+
+    /// Level a CIA port line is held at by a shorted port pin.
+    fn stuck_port_level(&self, net: &str) -> Option<LogicLevel> {
+        if !net.starts_with("CIA") {
+            return None;
+        }
+        self.board
+            .components_of(ComponentKind::Cia)
+            .filter(|c| !self.is_removed(&c.designator))
+            .find_map(|c| {
+                let pin = c.pins.iter().find(|p| p.net == net)?.number;
+                self.faults.iter().find_map(|f| match f {
+                    Fault::StuckPin {
+                        component,
+                        pin: n,
+                        level,
+                    } if *component == c.designator && *n == pin => Some(match level {
+                        PinLevel::Low => LogicLevel::Low,
+                        PinLevel::High => LogicLevel::High,
+                    }),
+                    _ => None,
+                })
+            })
     }
 
     /// Where a probe on a pin lands: the pin's net, or for a leg with a cold
@@ -3095,7 +3233,12 @@ mod tests {
             component: "U22".into(),
         }]);
         assert_eq!(s.probe_logic("U6", 40).unwrap(), LogicLevel::High);
-        assert_eq!(s.symptoms(), Symptoms::HEALTHY);
+        // Only the serial bus, driven by the same chip, is gone.
+        let no_disk = Symptoms {
+            disk: false,
+            ..Symptoms::HEALTHY
+        };
+        assert_eq!(s.symptoms(), no_disk);
     }
 
     fn dc(s: &Simulation, d: &str, pin: u8) -> f32 {

@@ -1,0 +1,34 @@
+id = "042_sid_supply_leg"
+board = "250469"
+title = "Bang on the table and it sings"
+customer = "The sound comes and goes. Mostly it's gone. When I hit the table it sometimes comes back for a second."
+difficulty = 3
+# Cold joint on the 9 V supply pin of the SID.
+faults = [ { kind = "cold_joint", component = "U9", pin = 28 } ]
+background = """
+The SID's supply pin 28 has lost contact with its pad. The 9 V is right there
+on Q5 and on the board, but not on the leg of the chip. Measure on the leg,
+not on the track, and the difference shows. Resolder the joint; the chip is
+good. Dry joints are a standard item in fault lists for these machines. This
+one is made up for the game.
+"""
+sources = [
+  "https://retrotechwiki.com/Commodore_64C_Troubleshooting_Guide (check U9 pin 28 first)",
+  "https://retrorepairsandrefurbs.com/2021/08/01/commodore-64-assy-250469-board-repairs/ (board #2: checking for cold joints)",
+  "https://ist.uwaterloo.ca/~schepers/MJK/no_sound.html (hairline cracks as the last suspect)",
+]
+
+# What Petr says when the player calls him, in the order of the repair (see hints.rs).
+[[hints]]
+to = "U9"
+done = ["U9 pin 28"]
+say = "If hitting the table helps, something is loose. Measure the 9 V right on the leg, U9 pin 28."
+
+[[hints]]
+to = "U9"
+done = ["Q5 pin 1", "Magnify U9", "C39 pin 1"]
+say = "1.4 V, that leg hangs in the air. Is the 9 V made at all? Look at Q5 pin 1, and then at U9 with the magnifier."
+
+[[hints]]
+to = "U9"
+say = "9 V on the board, none on the leg, and a ring around the joint. Resolder U9 pin 28."

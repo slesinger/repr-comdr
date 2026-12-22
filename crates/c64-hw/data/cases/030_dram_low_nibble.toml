@@ -1,0 +1,32 @@
+id = "030_dram_low_nibble"
+board = "250469"
+title = "Two flashes"
+customer = "Black screen. A neighbour who knows these machines plugged in a test cartridge, counted the flashes and said 'two'. Then he had to leave."
+difficulty = 2
+# DRAM U10 has lost data bit 1.
+faults = [ { kind = "stuck_pin", component = "U10", pin = 3, level = "low" } ]
+background = """
+Two flashes of the diagnostic cartridge mean data bit 1. On this board the RAM
+is only two chips, 41464 with four bits each: U10 holds bits 0 to 3, U11 bits
+4 to 7. So the count of the flashes picks the chip. Failing 41464s are the
+most often documented fault of the 250469. The pin is made up for the game.
+"""
+sources = [
+  "https://retrorepairsandrefurbs.com/2021/08/01/commodore-64-assy-250469-board-repairs/ (boards #2 and #5: 41464 found with a dead test cartridge)",
+  "https://breadbox64.com/c64-repair-logs/commodore64c/assy-250469-rev-4-3 (flash codes pointed to U11, then U10)",
+]
+
+# What Petr says when the player calls him, in the order of the repair (see hints.rs).
+[[hints]]
+to = "U10"
+done = ["Plug repr-comdr diagnostic cartridge"]
+say = "Count for yourself: plug in the diagnostic cartridge. The number of flashes is the bad data bit plus one."
+
+[[hints]]
+to = "U10"
+done = ["Ohms U10 pin 3", "Magnify U10"]
+say = "Two flashes, data bit 1. Bits 0 to 3 are in U10. Look at the joint of pin 3 before you pull the chip."
+
+[[hints]]
+to = "U10"
+say = "The joint is good, the memory is not. Replace U10."
