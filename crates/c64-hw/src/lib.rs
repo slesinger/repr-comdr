@@ -34,6 +34,7 @@ pub mod network;
 pub mod pla;
 pub mod sid;
 pub mod sim;
+mod vic;
 
 pub use board::{Board, ComponentDef, ComponentKind, PinDef};
 pub use case::{Case, CaseOutcome};

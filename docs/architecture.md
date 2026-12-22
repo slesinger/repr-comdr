@@ -83,8 +83,9 @@ odpovídá:
   naskriptované.
 - **Logická sonda** na sběrnici (A0–A15, D0–D7, R/W, chip selecty) ukazuje, co se
   na lince opravdu dělo za poslední 2 s (jako prodloužení pulzů u skutečné sondy).
-- **Obraz:** VIC-II vykreslí textový režim 384×272 přes stejnou vrstvu závad
-  (vadná DRAM = smetí na obrazovce). Paleta: měření Pepto (jen čísla).
+- **Obraz:** VIC-II (`src/vic.rs`) kreslí 384×272 bodů cyklus po cyklu a čte
+  paměť přes stejnou vrstvu závad (vadná DRAM = smetí na obrazovce, i ve
+  spritech). Paleta: měření Pepto (jen čísla).
 
 **Vlastní firmware desky.** ROM Commodore nedodáváme. V U4 (BASIC+KERNAL) je
 náš **otevřený KERNAL** (`rom/kernal.s`, MIT): reset, zásobník, inicializace
@@ -108,8 +109,8 @@ Settings (`game/scripts/rom_settings.gd`); ukládá se jen cesta k souboru
 (`user://settings.cfg`). `Firmware::from_images` bere 8KB BASIC a KERNAL, nebo
 16KB ROM 251913 pro obojí, a 4KB znakovou ROM. Platí od dalšího zapnutí.
 Originální KERNAL potřebuje přerušení: CIA 1 (časovače A/B, i B počítající A)
-a raster VIC-II táhnou /IRQ, CIA 2 a klávesa RESTORE /NMI. TOD, sprity, bitmapa
-a kolize zatím chybí. S vlastním BASICem se obraz posuzuje jen do prvního
+a raster VIC-II táhnou /IRQ, CIA 2 a klávesa RESTORE /NMI. TOD
+zatím chybí. S vlastním BASICem se obraz posuzuje jen do prvního
 stisku klávesy, pak platí poslední verdikt (program si s obrazem může dělat
 cokoli). Vyhodnocení opravy běží vždy s naším firmwarem. Klávesy
 PC převádí `c64_keys.gd` podle napsaného znaku.
@@ -123,7 +124,20 @@ stav registrů, linek /GAME a /EXROM. Umí CRT typ 0, 5 Ocean, 7 Fun Play,
 8 Super Games, 15 C64 Game System, 17 Dinamic, 19 Magic Desk a 32 EasyFlash
 (bez zápisu do flash). Registry podle CRT.TXT Petera Scheperse a EasyFlash
 Programmer's Guide. Freezery (Action Replay, Final Cartridge III, Retro Replay)
-zatím ne. Hry z cartridge narazí na to, že VIC-II neumí sprity ani bitmapu.
+zatím ne.
+
+**VIC-II po cyklech.** `src/vic.rs` je psaný od nuly podle článku Christiana
+Bauera „The MOS 6567/6569 video controller (VIC-II)“ a Programmer's Reference
+Guide; kód z emulátorů v něm není. Umí všech osm grafických režimů (tři
+neplatné jsou černé), jemný posun, 24/25 řádků a 38/40 sloupců, otevření
+rámečku, osm spritů (zvětšení, multicolor, priorita, kolize, opakované použití)
+a přerušení od rastru a kolizí. Na řádku se znaky (bad line) a při čtení spritů
+zastaví CPU. Jádro 6502 počítá po celých instrukcích, proto `BusCycles` pro
+každý opcode ví, které cykly čtou a které píšou: přístup do paměti nebo
+registru se stane v posledním cyklu instrukce, INC/ASL zapíše nejdřív starou
+hodnotu (tak hry potvrzují `$D019`) a vstup do přerušení stojí 7 cyklů. Obraz
+je vždy poslední dokreslený snímek. Chybí světelné pero, šedé body 8565 při
+zápisu barvy a drobné rozdíly mezi revizemi při změně režimu uprostřed řádku.
 
 **Klávesnice a case (#10).** Klávesnice je součástka `KB1` (druh `keyboard`,
 mimo desku, na zástrčce jako zdroj); piny odpovídají CN1. Závady: `dead_key`
@@ -159,8 +173,8 @@ z emulace: mrtvá PLA a zaseknutý D7 v U11 = černá (KERNAL spadne na
 zásobníku dřív, než nastaví VIC-II), mrtvá U5 = smetí, ostatní READY.
 Napájení, hodiny a zvuk dál počítá funkční model.
 
-Zjednodušení: časování po instrukcích (ne po půlcyklech), VIC-II nekrade cykly,
-jen textový režim; CIA jen registry a časovače A/B bez přerušení; open bus = poslední bajt, který CPU na sběrnici viděl.
+Zjednodušení: časování po instrukcích (ne po půlcyklech; VIC-II sám po
+cyklech); CIA jen registry a časovače A/B s přerušením, bez TOD; open bus = poslední bajt, který CPU na sběrnici viděl.
 
 **Diagnostická cartridge** (`rom/diag.s`, vlastní kód pod MIT, žádný kód
 Commodore ani Dead Test) je Ultimax cartridge 8 KB na $E000. Nepotřebuje
@@ -489,7 +503,7 @@ Test hlídá, že každý díl desky 250469 má aspoň jeden odkaz.
    KERNAL a znaková ROM~~ (hotovo, viz výše), ~~klávesnice~~ (hotovo). ~~jednoduchý
    monitor~~ (hotovo: v režimu psaní (F10) `M aaaa` vypíše 8 bajtů, `W aaaa xx` zapíše
    bajt, jinak „?“; BASIC zatím ne), ~~rolování~~ (hotovo: pod posledním řádkem
-   se vstupní oblast, řádky 6–24, posune o řádek nahoru; úvodní text zůstává). Dál: časování po cyklech (VIC-II krade cykly);
+   se vstupní oblast, řádky 6–24, posune o řádek nahoru; úvodní text zůstává). ~~časování VIC-II po cyklech~~ (hotovo);
    ~~závady adresních linek DRAM~~ (hotovo), ~~zaseknuté datové piny
    VIC-II, SID a CIA~~ (hotovo: tyto čipy mají piny D0-D7 z datasheetů;
    zkratovaný výstup drží linku na celé sběrnici při každém přístupu CPU

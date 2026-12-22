@@ -10,10 +10,11 @@
 //! hardware it runs on, and the logic probe sees the resulting bus activity.
 //!
 //! Simplifications (documented in docs/architecture.md): instruction-level
-//! timing (the core counts cycles per instruction, the bus is sampled per
-//! access, not per half-cycle), the VIC-II renders text mode only and does
-//! not steal cycles, CIA timers A/B and registers without interrupts, SID
-//! sound from our own simple synth ([`crate::sid`]), open bus = last byte the CPU saw on the bus.
+//! timing (the core counts cycles per instruction, the bus is sampled once per
+//! instruction, not per half-cycle; [`BusCycles`] knows when its last access
+//! happens), CIA timers A/B and registers without the clock (TOD), SID sound
+//! from our own simple synth ([`crate::sid`]), open bus = last byte the CPU
+//! saw on the bus.
 
 use mos6502::cpu::CPU;
 use mos6502::instruction::Nmos6502;
@@ -28,6 +29,7 @@ use crate::firmware::Firmware;
 use crate::pla::{self, Lines, Target};
 use crate::sid::Sid;
 use crate::sim::LogicLevel;
+use crate::vic::{Vic, VicMem};
 
 /// PAL timing: 63 cycles per line, 312 lines per frame.
 pub const CYCLES_PER_LINE: u64 = 63;
@@ -39,8 +41,7 @@ pub const PROBE_WINDOW_FRAMES: usize = 100;
 /// Output picture: 320x200 display window with a 32/36 pixel border.
 pub const FRAME_W: usize = 384;
 pub const FRAME_H: usize = 272;
-const BORDER_X: usize = 32;
-const BORDER_Y: usize = 36;
+pub(crate) const BORDER_Y: usize = 36;
 /// First frame line of the KERNAL typing area (text row 6, below READY.).
 pub const TYPING_TOP: usize = BORDER_Y + 6 * 8;
 
@@ -100,18 +101,18 @@ impl ChipLink {
     }
 
     /// The ROM byte this chip really returns for offset `a` in its image.
-    fn rom_offset(&self, a: usize) -> usize {
+    pub(crate) fn rom_offset(&self, a: usize) -> usize {
         (a & !usize::from(self.line_mask)) | usize::from(self.line_val & self.line_mask)
     }
 
     /// The cell this chip really accesses for CPU/VIC address `addr`.
-    fn cell(&self, addr: u16) -> usize {
+    pub(crate) fn cell(&self, addr: u16) -> usize {
         let m = u16::from(self.addr_mask) * 0x101;
         let v = u16::from(self.addr_val) * 0x101;
         ((addr & !m) | (v & m)) as usize
     }
 
-    fn apply_stuck(&self, v: u8) -> u8 {
+    pub(crate) fn apply_stuck(&self, v: u8) -> u8 {
         (v & !self.stuck_mask) | (self.stuck_val & self.stuck_mask)
     }
 }
@@ -463,12 +464,94 @@ impl Cia {
 
 /// Deterministic noise for what a floating line reads as when the VIC-II
 /// fetches it (dead RAM shows as garbage on the screen).
-fn noise(addr: u32) -> u8 {
+pub(crate) fn noise(addr: u32) -> u8 {
     let mut x = addr.wrapping_mul(0x9E37_79B9) ^ 0x5bd1_e995;
     x ^= x >> 15;
     x = x.wrapping_mul(0x2c1b_3c6d);
     (x >> 24) as u8
 }
+
+/// How an instruction uses the bus, cycle by cycle.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct BusCycles {
+    /// Cycles without the penalties for branches and page crossings.
+    len: u8,
+    /// Bit n = cycle n (0 = opcode fetch) writes. The CPU can only be
+    /// stopped on a read.
+    writes: u8,
+    /// Read-modify-write: the old value is written back first.
+    rmw: bool,
+}
+
+impl BusCycles {
+    /// From the opcode matrix of the NMOS 6502.
+    fn of(op: u8) -> Self {
+        // Columns of the opcode matrix: the low five bits.
+        const LEN: [u8; 32] = [
+            2, 6, 2, 8, 3, 3, 5, 5, 3, 2, 2, 2, 4, 4, 6, 6, //
+            2, 5, 2, 8, 4, 4, 6, 6, 2, 4, 2, 7, 4, 4, 7, 7,
+        ];
+        let col = op & 0x1F;
+        let len = match op {
+            0x00 => 7,
+            0x20 | 0x40 | 0x60 => 6,
+            0x4C => 3,
+            0x6C => 5,
+            0x28 | 0x68 => 4,
+            0x88 | 0xA8 | 0xC8 | 0xE8 => 2,
+            // Stores never skip the page crossing cycle.
+            0x91 => 6,
+            0x99 | 0x9D => 5,
+            // The $8x-$Bx rows only load and store.
+            0x83 | 0xA3 => 6,
+            0x93 => 6,
+            0xB3 => 5,
+            0x87 | 0xA7 => 3,
+            0x97 | 0xB7 | 0x8E | 0x8F | 0xAE | 0xAF | 0xBB | 0xBE | 0xBF => 4,
+            0x86 | 0xA6 => 3,
+            0x96 | 0xB6 => 4,
+            0x9B | 0x9C | 0x9E | 0x9F => 5,
+            _ => LEN[usize::from(col)],
+        };
+        let row = op >> 5;
+        let rmw = !matches!(row, 4 | 5)
+            && matches!(
+                col,
+                0x03 | 0x06 | 0x07 | 0x0E | 0x0F | 0x13 | 0x16 | 0x17 | 0x1B | 0x1E | 0x1F
+            );
+        let store = row == 4
+            && matches!(
+                col,
+                0x01 | 0x03..=0x07 | 0x0C..=0x0F | 0x11 | 0x13..=0x17 | 0x19 | 0x1B..=0x1F
+            );
+        let writes = match op {
+            0x00 => 0b1_1100,
+            0x20 => 0b1_1000,
+            0x08 | 0x48 => 0b100,
+            _ if rmw => 0b11 << (len - 2),
+            _ if store => 1 << (len - 1),
+            _ => 0,
+        };
+        BusCycles { len, writes, rmw }
+    }
+}
+
+/// Where the CPU is inside the current step of the core.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Step {
+    /// The next read is an opcode.
+    Fetch,
+    Execute(BusCycles),
+    /// The core has looked at the interrupt lines after an instruction.
+    Polled,
+    /// ... and any access after that is the entry into the handler.
+    Interrupt,
+}
+
+/// Cycles from an interrupt to the first instruction of its handler.
+const INTERRUPT_CYCLES: u8 = 7;
+/// Those of them that push PC and status.
+const INTERRUPT_WRITES: u8 = 0b1_1100;
 
 /// Everything the CPU sees.
 pub struct C64Bus {
@@ -483,11 +566,7 @@ pub struct C64Bus {
     keys: [u8; 8],
     /// RESTORE is held: it pulls /NMI, it is not in the matrix.
     restore: bool,
-    vic: [u8; 64],
-    /// VIC-II interrupt flags; only the raster compare (bit 0) is modelled.
-    vic_flags: u8,
-    /// Raster line at the last look, to see it reach the compare line.
-    last_line: u16,
+    vic: Vic,
     sid: [u8; 32],
     /// The SID's sound generator, clocked along with the bus.
     sound: SidSound,
@@ -499,8 +578,12 @@ pub struct C64Bus {
     port_data: u8,
     /// Last byte on the data bus: what a read of an undriven bus returns.
     open_bus: u8,
-    /// Cycle count at the start of the current instruction.
+    /// The cycle the bus is at. Set to the start of an instruction, then
+    /// moved to its last access when its opcode is known.
     now: u64,
+    step: Step,
+    /// Cycles of the current instruction already spent, 0 = none fetched.
+    planned: u8,
     activity: Activity,
 }
 
@@ -586,9 +669,7 @@ impl C64Bus {
             color: [0; 1024],
             keys: [0; 8],
             restore: false,
-            vic: [0; 64],
-            vic_flags: 0,
-            last_line: 0,
+            vic: Vic::new(),
             sid: [0; 32],
             sound,
             cia1: Cia::default(),
@@ -598,6 +679,8 @@ impl C64Bus {
             port_data: 0,
             open_bus: 0xFF,
             now: 0,
+            step: Step::Fetch,
+            planned: 0,
             activity: Activity::default(),
         }
     }
@@ -614,22 +697,98 @@ impl C64Bus {
         }
     }
 
-    fn raster(&self) -> u16 {
-        ((self.now / CYCLES_PER_LINE) % LINES_PER_FRAME) as u16
+    /// Bring the VIC-II up to and including cycle `to`.
+    fn run_vic(&mut self, to: u64) {
+        if !self.wiring.vic {
+            return;
+        }
+        let (bank, ultimax) = (self.vic_bank(), self.lines().ultimax());
+        // Not `vic_mem()`: the chip itself is borrowed mutably here.
+        let mem = VicMem {
+            wiring: &self.wiring,
+            ram: &self.ram,
+            color: &self.color,
+            chargen: &self.fw.chargen,
+            ultimax: self
+                .cart
+                .as_ref()
+                .filter(|_| ultimax)
+                .map(|c| (&self.port, c)),
+            bank,
+            cpu_data: self.open_bus,
+        };
+        self.vic.run(to, &mem);
     }
 
-    /// Raise the raster flag when the beam has reached the compare line.
-    fn sync_vic(&mut self) {
-        let line = self.raster();
-        if line != self.last_line {
-            self.last_line = line;
-            let compare = u16::from(self.vic[0x12]) | (u16::from(self.vic[0x11] & 0x80) << 1);
-            self.vic_flags |= u8::from(line == compare);
+    fn vic_mem(&self) -> VicMem<'_> {
+        let ultimax = self.lines().ultimax();
+        VicMem {
+            wiring: &self.wiring,
+            ram: &self.ram,
+            color: &self.color,
+            chargen: &self.fw.chargen,
+            ultimax: self
+                .cart
+                .as_ref()
+                .filter(|_| ultimax)
+                .map(|c| (&self.port, c)),
+            bank: self.vic_bank(),
+            cpu_data: self.open_bus,
         }
     }
 
-    fn vic_irq(&self) -> bool {
-        self.vic_flags & self.vic[0x1A] & 0x0F != 0
+    /// The 16 KB the VIC-II looks at: CIA 2 PA0 and PA1, inverted.
+    fn vic_bank(&self) -> u16 {
+        if self.wiring.cia2 {
+            let pins = self.cia2.regs[0] | !self.cia2.regs[2];
+            3 - u16::from(pins & 3)
+        } else {
+            0
+        }
+    }
+
+    /// The first cycle from `t` on in which the CPU can read: the VIC-II
+    /// stops it on bad lines and for sprite data.
+    fn wait_for_bus(&mut self, mut t: u64) -> u64 {
+        self.run_vic(t);
+        while self.vic.ba_low() {
+            t += 1;
+            self.run_vic(t);
+        }
+        t
+    }
+
+    /// Spend cycles number `from..to` of an instruction after cycle `t`,
+    /// those in `writes` without waiting. Returns the cycle of the last one.
+    fn spend(&mut self, mut t: u64, from: u8, to: u8, writes: u8) -> u64 {
+        for n in from..to {
+            t += 1;
+            if writes & (1 << n) == 0 {
+                t = self.wait_for_bus(t);
+            } else {
+                self.run_vic(t);
+            }
+        }
+        t
+    }
+
+    /// Spend what the core's step took beyond the planned cycles: penalties
+    /// and the entry into an interrupt handler. `counted` is the core's own
+    /// cycle count. Returns the first cycle of the next instruction.
+    fn finish_step(&mut self, counted: u64) -> u64 {
+        let mut t = self.now;
+        // A jammed CPU fetches nothing, but the clock goes on.
+        let missing = counted.saturating_sub(u64::from(self.planned)) as u8;
+        if self.planned == 0 {
+            t += u64::from(missing) - 1;
+            self.run_vic(t);
+        } else {
+            t = self.spend(t, 0, missing, 0);
+        }
+        if self.step == Step::Interrupt {
+            t = self.spend(t, 0, INTERRUPT_CYCLES, INTERRUPT_WRITES);
+        }
+        t + 1
     }
 
     /// Value of the RAM as the DRAM chips return it (CPU side).
@@ -771,19 +930,7 @@ impl C64Bus {
                 if !w.vic {
                     return (0, 0);
                 }
-                let r = (addr & 0x3F) as usize;
-                let raster = self.raster();
-                self.sync_vic();
-                let v = match r {
-                    0x11 => (self.vic[r] & 0x7F) | (((raster >> 8) as u8) << 7),
-                    0x12 => raster as u8,
-                    0x19 => self.vic_flags | 0x70 | (u8::from(self.vic_irq()) << 7),
-                    0x1A => self.vic[r] | 0xF0,
-                    0x1E | 0x1F => 0,
-                    0x20..=0x2E => self.vic[r] | 0xF0,
-                    0x2F..=0x3F => 0xFF,
-                    _ => self.vic[r],
-                };
+                let v = self.vic.read((addr & 0x3F) as u8);
                 (v, 0xFF)
             }
             0xD400..=0xD7FF => {
@@ -876,11 +1023,7 @@ impl C64Bus {
             0xD000..=0xD3FF => {
                 self.select(Some(Sig::Io));
                 if self.wiring.vic {
-                    self.sync_vic();
-                    match addr & 0x3F {
-                        0x19 => self.vic_flags &= !val, // writing 1 clears
-                        r => self.vic[r as usize] = val,
-                    }
+                    self.vic.write((addr & 0x3F) as u8, val);
                 }
             }
             0xD400..=0xD7FF => {
@@ -918,79 +1061,59 @@ impl C64Bus {
             }
         }
     }
-
-    /// What the VIC-II reads at a 14-bit address in its current bank.
-    fn vic_fetch(&self, va: u16) -> u8 {
-        let (m, v) = self.wiring.bus_data_stuck;
-        // A VIC-II data leg off the bus: its open input reads 1.
-        ((self.vic_fetch_raw(va) & !m) | (v & m)) | self.wiring.io_data_open[0]
-    }
-
-    fn vic_fetch_raw(&self, va: u16) -> u8 {
-        let va = va & 0x3FFF;
-        let pins = self.cia2.regs[0] | !self.cia2.regs[2];
-        let bank = if self.wiring.cia2 {
-            3 - u16::from(pins & 3)
-        } else {
-            0
-        };
-        let full = (bank << 14) | va;
-        let ultimax = self.lines().ultimax();
-        if !self.wiring.pla {
-            return noise(u32::from(full));
-        }
-        if ultimax && va & 0x3000 == 0x3000 {
-            return self
-                .cart
-                .as_ref()
-                .and_then(|c| self.port.romh(c, 0x1000 | (va & 0x0FFF)))
-                .unwrap_or(0xFF);
-        }
-        if !ultimax && bank & 1 == 0 && va & 0x3000 == 0x1000 {
-            let c = self.wiring.char_rom;
-            return if c.alive {
-                c.apply_stuck(self.fw.chargen[c.rom_offset(usize::from(va)) & 0x0FFF])
-            } else {
-                noise(u32::from(full) | 0x10000)
-            };
-        }
-        let mut v = 0u8;
-        for chip in &self.wiring.dram {
-            let bits = if chip.alive {
-                chip.apply_stuck(self.ram[chip.cell(full)])
-            } else {
-                noise(u32::from(full))
-            };
-            v |= bits & chip.mask;
-        }
-        v
-    }
-
-    fn color_fetch(&self, i: u16) -> u8 {
-        let c = self.wiring.color_ram;
-        if c.alive {
-            c.apply_stuck(self.color[i as usize]) & 0x0F
-        } else {
-            noise(u32::from(i) | 0x20000) & 0x0F
-        }
-    }
 }
 
 impl Bus for C64Bus {
     /// CIA 1 and the VIC-II share the /IRQ line.
     fn irq_pending(&mut self) -> bool {
-        self.sync_vic();
+        self.step = Step::Polled;
         self.cia1.sync(self.now);
-        (self.wiring.cia1 && self.cia1.irq()) || (self.wiring.vic && self.vic_irq())
+        (self.wiring.cia1 && self.cia1.irq()) || {
+            // The CPU looks at the line in the last but one cycle.
+            self.wiring.vic && self.vic.irq_by(self.now.saturating_sub(1))
+        }
     }
 
     /// CIA 2 and the RESTORE key share the /NMI line.
     fn nmi_pending(&mut self) -> bool {
+        self.step = Step::Polled;
         self.cia2.sync(self.now);
         self.restore || (self.wiring.cia2 && self.cia2.irq())
     }
 
     fn get_byte(&mut self, address: u16) -> u8 {
+        match self.step {
+            Step::Fetch => {
+                self.now = self.wait_for_bus(self.now);
+                let op = self.cpu_read(address);
+                let cycles = BusCycles::of(op);
+                self.step = Step::Execute(cycles);
+                self.planned = cycles.len;
+                self.now = self.spend(self.now, 1, cycles.len, cycles.writes);
+                return op;
+            }
+            Step::Polled => self.step = Step::Interrupt,
+            _ => {}
+        }
+        self.cpu_read(address)
+    }
+
+    fn set_byte(&mut self, address: u16, value: u8) {
+        match self.step {
+            Step::Execute(c) if c.rmw && address & 0xF000 == 0xD000 => {
+                // INC $D019 and friends count on this first write.
+                let old = self.open_bus;
+                self.cpu_write(address, old);
+            }
+            Step::Polled => self.step = Step::Interrupt,
+            _ => {}
+        }
+        self.cpu_write(address, value);
+    }
+}
+
+impl C64Bus {
+    fn cpu_read(&mut self, address: u16) -> u8 {
         let (am, av) = self.wiring.cpu_addr_stuck;
         let addr = (address & !am) | (av & am);
         // The 6510 I/O port lives inside the CPU.
@@ -1021,7 +1144,7 @@ impl Bus for C64Bus {
         val
     }
 
-    fn set_byte(&mut self, address: u16, value: u8) {
+    fn cpu_write(&mut self, address: u16, value: u8) {
         let (am, av) = self.wiring.cpu_addr_stuck;
         let addr = (address & !am) | (av & am);
         let (dm, dv) = self.wiring.cpu_data_stuck;
@@ -1145,13 +1268,15 @@ impl Machine {
     pub fn run(&mut self, cycles: u64) {
         let end = self.cpu.cycles + cycles;
         while self.cpu.cycles < end {
-            self.cpu.memory.now = self.cpu.cycles;
             let before = self.cpu.cycles;
+            let bus = &mut self.cpu.memory;
+            bus.now = before;
+            bus.step = Step::Fetch;
+            bus.planned = 0;
             self.cpu.single_step();
-            if self.cpu.cycles == before {
-                // Defensive: never spin without time passing.
-                self.cpu.cycles += 1;
-            }
+            // Defensive: never spin without time passing.
+            let counted = (self.cpu.cycles - before).max(1);
+            self.cpu.cycles = self.cpu.memory.finish_step(counted);
             let bus = &mut self.cpu.memory;
             let pulls = bus.serial_pulls();
             if let Some(d) = &mut bus.drive {
@@ -1285,7 +1410,7 @@ impl Machine {
     }
 
     pub fn vic_reg(&self, reg: u8) -> u8 {
-        self.cpu.memory.vic[(reg & 0x3F) as usize]
+        self.cpu.memory.vic.reg(reg)
     }
 
     pub fn pc(&self) -> u16 {
@@ -1308,11 +1433,11 @@ impl Machine {
             return Vec::new();
         }
         let base = self.screen_base();
-        let bus = &self.cpu.memory;
+        let mem = self.cpu.memory.vic_mem();
         (0..25)
             .map(|row| {
                 (0..40)
-                    .map(|col| screen_char(bus.vic_fetch(base + row * 40 + col)))
+                    .map(|col| screen_char(mem.read(base + row * 40 + col)))
                     .collect::<String>()
                     .trim_end()
                     .to_string()
@@ -1324,42 +1449,16 @@ impl Machine {
         self.vic_reg(0x20) & 0x0F
     }
 
-    /// Render the current picture (text mode).
+    /// The last complete picture the VIC-II has drawn.
     pub fn frame(&self) -> Frame {
-        let bus = &self.cpu.memory;
-        let rgba_of = |c: u8| {
-            let p = PALETTE[(c & 0x0F) as usize];
-            [p[0], p[1], p[2], 0xFF]
-        };
-        let border = rgba_of(self.border_color());
-        let mut rgba: Vec<u8> = border.repeat(FRAME_W * FRAME_H);
-        if !self.display_on() {
-            return Frame {
-                width: FRAME_W,
-                height: FRAME_H,
-                rgba,
-            };
-        }
-        let bg = rgba_of(self.vic_reg(0x21));
-        let screen = self.screen_base();
-        let chars = u16::from(self.vic_reg(0x18) & 0x0E) * 0x400;
-        for cy in 0..25u16 {
-            for cx in 0..40u16 {
-                let cell = cy * 40 + cx;
-                let code = bus.vic_fetch(screen + cell);
-                let fg = rgba_of(bus.color_fetch(cell));
-                for line in 0..8u16 {
-                    let bits = bus.vic_fetch(chars + u16::from(code) * 8 + line);
-                    let y = BORDER_Y + (cy * 8 + line) as usize;
-                    for px in 0..8 {
-                        let x = BORDER_X + (cx * 8) as usize + px;
-                        let c = if bits & (0x80 >> px) != 0 { fg } else { bg };
-                        let i = (y * FRAME_W + x) * 4;
-                        rgba[i..i + 4].copy_from_slice(&c);
-                    }
-                }
-            }
-        }
+        let picture = self.cpu.memory.vic.picture();
+        let rgba = picture
+            .iter()
+            .flat_map(|&c| {
+                let [r, g, b] = PALETTE[usize::from(c & 0x0F)];
+                [r, g, b, 0xFF]
+            })
+            .collect();
         Frame {
             width: FRAME_W,
             height: FRAME_H,
@@ -1383,6 +1482,17 @@ fn screen_char(code: u8) -> char {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bus_cycles_agree_with_the_cpu_core() {
+        use mos6502::Variant;
+        for op in 0..=255u8 {
+            if let Some((instr, mode)) = Nmos6502::decode(op) {
+                let c = BusCycles::of(op);
+                assert_eq!(c.len, instr.base_cycles(mode), "opcode {op:02X}");
+            }
+        }
+    }
 
     fn diag(wiring: Wiring) -> Machine {
         Machine::new(wiring, Some(Cartridge::diagnostic()))
