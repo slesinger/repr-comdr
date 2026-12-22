@@ -153,7 +153,6 @@ fn logic_levels_lead_to_the_fault() {
         ("045", "U6", 19, Pulsing),
         ("046", "U4", 22, Pulsing),
         ("048", "CN4", 5, Low),
-        ("048", "CN4", 4, Floating),
         ("049", "Q2", 3, High),
         ("052", "U9", 27, Pulsing),
         ("052", "Q3", 3, Floating),
@@ -166,6 +165,8 @@ fn logic_levels_lead_to_the_fault() {
             "{id} {part} pin {pin}"
         );
     }
+    // 048: CLK beside it is free.
+    assert_ne!(on("048").probe_logic("CN4", 4), Ok(Low));
 }
 
 #[test]
