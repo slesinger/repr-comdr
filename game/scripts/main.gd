@@ -116,6 +116,7 @@ func _ready() -> void:
 		ui.case_select.add_item(id)
 	if ids.size() > 0:
 		_load_case(ids[0])
+		_clear_fixed_spots()
 
 
 # ---------------------------------------------------------------- sound ----
@@ -2168,7 +2169,8 @@ func _set_case(closed: bool, animate: bool) -> void:
 
 # ---------------------------------------------------------- workspace ----
 # #113: a left drag on a thing on the table moves it, on anything else it
-# moves the view. Only the computer itself stays where it is. An item is an
+# moves the view. The computer, the supply, the drive and the TV stay where
+# they are (Workspace.FIXED). An item is an
 # instrument's name, "PSU", "KB1" or "part:" and a designator for a loose part;
 # all but the loose parts are remembered (workspace.gd).
 var workspace := Workspace.new()
@@ -2194,14 +2196,14 @@ func _item_of(hit: Dictionary) -> String:
 	var name: String = hit.get("instrument", "")
 	var d: String = hit.get("d", "")
 	if name == "drive_cable":
-		return "drive"
+		return ""
 	if hit.get("table", false):
 		return "part:" + d
 	if d != "" and component_data[d].get("off_board", false):
 		name = d
 	if name in ["case", "KB1"] and (case_closed or (_case_tween != null and _case_tween.is_running())):
 		return ""  # that is the computer
-	return name
+	return "" if name in Workspace.FIXED else name
 
 
 ## An item's footprint when it lies at `at`. Items never turn, so it is
@@ -2329,6 +2331,23 @@ func _drop_item() -> void:
 	if not _moving.name.begins_with("part:"):
 		workspace.save()
 	_moving = {}
+
+
+## Settings from when the TV, the drive and the supply could be moved: they are
+## home again, and what the player had put there goes home too.
+func _clear_fixed_spots() -> void:
+	if not workspace.had_fixed:
+		return
+	for name: String in workspace.places.keys():
+		var r := _item_rect(name, workspace.places[name])
+		for fixed: String in Workspace.FIXED:
+			var home: Vector3 = item_home[fixed]
+			if r.intersects(_item_rect(fixed, Vector2(home.x, home.z))):
+				workspace.places.erase(name)
+				break
+	workspace.save()
+	keyboard_home.origin = _spot("KB1")
+	_set_case(case_closed, false)
 
 
 ## Settings: everything back to where it was in a new game; loose parts are
@@ -3134,7 +3153,7 @@ const INSTRUMENT_TIPS := {
 	"meter": "Multimeter: click to use it",
 	"scope": "Oscilloscope: click to use it",
 	"logic": "Logic probe: click to pick it up",
-	"tv": "TV: drag it where you want it",
+	"tv": "TV",
 	"screws": "Screws of the case",
 	"drive": "1541-II disk drive",
 	"case": "C64C case: click to put it on or take it off",
