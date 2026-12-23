@@ -571,6 +571,29 @@ impl RepairBench {
         GString::from(cart.map_or("", |c| c.name.as_str()))
     }
 
+    /// The cartridge in the port has a Freeze and a Reset button.
+    #[func]
+    fn cart_is_freezer(&self) -> bool {
+        let cart = self.sim.as_ref().and_then(|s| s.cartridge());
+        cart.is_some_and(Cartridge::is_freezer)
+    }
+
+    /// Hold or let go of the cartridge's Freeze button.
+    #[func]
+    fn freeze_button(&mut self, down: bool) {
+        if let Some(s) = self.sim.as_mut() {
+            s.set_freeze(down);
+        }
+    }
+
+    /// Press the cartridge's Reset button.
+    #[func]
+    fn reset_button(&mut self) {
+        if let Some(s) = self.sim.as_mut() {
+            s.press_reset();
+        }
+    }
+
     /// The player's ROM images, used from the next power-on; empty = our open
     /// firmware (which has no BASIC). "" or what is wrong with them, then
     /// nothing changes.

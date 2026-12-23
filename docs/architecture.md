@@ -124,8 +124,29 @@ Přepínání bank je v `cartridge.rs`: `Mapper` = druh desky, `CartPort` = živ
 stav registrů, linek /GAME a /EXROM. Umí CRT typ 0, 5 Ocean, 7 Fun Play,
 8 Super Games, 15 C64 Game System, 17 Dinamic, 19 Magic Desk a 32 EasyFlash
 (bez zápisu do flash). Registry podle CRT.TXT Petera Scheperse a EasyFlash
-Programmer's Guide. Freezery (Action Replay, Final Cartridge III, Retro Replay)
-zatím ne. Hry z cartridge narazí na to, že VIC-II neumí sprity ani bitmapu.
+Programmer's Guide. Hry z cartridge narazí na to, že VIC-II neumí sprity ani bitmapu.
+
+**Freezery.** CRT typ 1 Action Replay (4.x až 6), 9 Nordic Power / Atomic Power
+a 36 Retro Replay. Není to jeden a tentýž klon: mají společný registr $DE00
+(GAME, EXROM, vypnutí, banka, RAM, konec zmrazení), ale liší se:
+
+| | ROM | RAM | navíc |
+|---|---|---|---|
+| Action Replay | 32 KB | 8 KB | |
+| Nordic Power | 32 KB | 8 KB | hodnota $22: ROM na $8000 a RAM na $A000 |
+| Retro Replay | 64 KB (128 KB flash) | 32 KB | $DE01, čtení registrů, zrcadlo na $DE02 místo $DF00 |
+
+Tlačítko Freeze stáhne /IRQ a /NMI. Logika cartridge pak čeká na tři zápisy
+CPU za sebou (uložení PC a stavu na zásobník), přepne na Ultimax s bankou 0 a
+vektor přerušení už dodá její ROM. Reset stáhne /RESET: CPU, CIA, SID, mechanika
+a logika cartridge začnou znovu, RAM a VIC-II zůstanou, jak byly. Obě tlačítka
+jsou v menu konektoru CN6 a panelu obrazovky. Zdroje: ar.c64.org/wiki, stránky
+„Inside Replay“, „Inside Replay Essentials“, „Action Replay“ a „Nordic Power“.
+Prameny neříkají, kam jde zápis na $8000 se zapnutou RAM mimo Ultimax;
+model zapisuje do RAM cartridge i C64. Chybí: zápis do flash a clockport Retro
+Replay, zatuhnutí Action Replay při čtení $DE00 a starší nebo jiné freezery
+(Action Replay MK2 až MK4, Final Cartridge III, Super Snapshot). Firmware
+volá rutiny původního KERNALu, takže potřebuje ROM hráče ze Settings.
 
 **Klávesnice a case (#10).** Klávesnice je součástka `KB1` (druh `keyboard`,
 mimo desku, na zástrčce jako zdroj); piny odpovídají CN1. Závady: `dead_key`

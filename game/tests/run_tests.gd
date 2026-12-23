@@ -1040,6 +1040,7 @@ func _initialize() -> void:
 	again.free()
 	scene.ui.power.button_pressed = false
 	_cartridge_tests(scene, st, fake_basic)
+	_freezer_tests(scene)
 	st._picking = "kernal"
 	st.web_file("my kernal.bin", fake_kernal.size(), Marshalls.raw_to_base64(fake_kernal))
 	check(st.data.kernal == fake_kernal and st.paths.kernal == "user://roms/kernal/my kernal.bin",
@@ -1400,6 +1401,52 @@ func _workspace_tests(scene: Node) -> void:
 	DirAccess.remove_absolute(scene.settings_path)
 
 
+## A freezer cartridge has two buttons, at the connector and at the TV picture.
+func _freezer_tests(scene: Node) -> void:
+	var menu: Control = scene.ui.menu
+	var labels := func() -> Array: return menu.items.map(func(i: Dictionary) -> String: return i.label)
+	var at := Vector2(600, 400)
+	var ar := PackedByteArray()  # $E000: LDA #5, STA $D020 (green border), wait here
+	ar.resize(0x2000)
+	for at_byte: Array in [[0, [0xA9, 5, 0x8D, 0x20, 0xD0, 0x4C, 5, 0xE0]], [0x1FFA, [0, 0xE0, 0, 0xE0, 0, 0xE0]]]:
+		for i in at_byte[1].size():
+			ar[at_byte[0] + i] = at_byte[1][i]
+	var image := "C64 CARTRIDGE   ".to_ascii_buffer()
+	image.append_array([0, 0, 0, 0x40, 1, 0, 0, 1])
+	image.resize(0x40)
+	image.append_array("CHIP".to_ascii_buffer())
+	image.append_array([0, 0, 0x20, 0x10, 0, 0, 0, 0, 0x80, 0, 0x20, 0])
+	image.append_array(ar)
+	var border := func() -> Color:
+		var px: PackedByteArray = scene.bench.frame_rgba()
+		return Color8(px[0], px[1], px[2])
+	check(scene.bench.insert_cart_file("ar.crt", image) == "", "an Action Replay plugs in")
+	scene._part_menu(at, "CN6")
+	var freeze_at: int = labels.call().find("Freeze")
+	check(labels.call()[freeze_at + 1] == "Reset" and menu.items[freeze_at].why != "",
+		"its buttons need the power on: %s" % [labels.call()])
+	menu.close()
+	scene.ui.power.button_pressed = true
+	scene.bench.boot()
+	var before: Color = border.call()
+	scene._screen_menu(at)
+	menu.choose(labels.call().find("Freeze"))
+	for i in 5:
+		scene.bench.run_frame()
+	var frozen: Color = border.call()
+	check(frozen != before and frozen.g > frozen.r and frozen.g > frozen.b, "Freeze starts the cartridge: %s" % frozen)
+	scene.bench.freeze_button(false)
+	scene._part_menu(at, "CN6")
+	menu.choose(labels.call().find("Reset"))
+	scene.bench.boot()
+	check(border.call() == before, "Reset boots the C64 again: %s" % border.call())
+	scene.ui.power.button_pressed = false
+	check(scene.bench.remove_cart() == "", "the freezer comes out")
+	scene._part_menu(at, "CN6")
+	check(not labels.call().has("Freeze"), "no buttons without it")
+	menu.close()
+
+
 ## #119, #120: the player's cartridges from a folder, at the connector CN6.
 func _cartridge_tests(scene: Node, st: Node, rom: PackedByteArray) -> void:
 	var menu: Control = scene.ui.menu
@@ -1429,7 +1476,7 @@ func _cartridge_tests(scene: Node, st: Node, rom: PackedByteArray) -> void:
 	names.append("notes.txt")
 	for n: String in names:
 		var f := FileAccess.open(dir.path_join(n), FileAccess.WRITE)
-		f.store_buffer(crt.call(1 if n == "Freezer.crt" else 19))
+		f.store_buffer(crt.call(3 if n == "Freezer.crt" else 19))
 		f.close()
 	DirAccess.make_dir_recursive_absolute(dir.path_join("Tools"))
 	DirAccess.copy_absolute(dir.path_join("Game 1.crt"), dir.path_join("Tools/Inner.crt"))
