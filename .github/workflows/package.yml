@@ -1,6 +1,7 @@
 # Distributable packages (docs/packaging.md). Run by hand from the Actions tab,
 # or by pushing a tag v*. Archives are attached to the run as artifacts; a tag
-# also publishes them as a GitHub release.
+# also publishes the Linux, Windows and macOS archives as a GitHub release
+# (the web archive stays only in the run artifacts).
 name: Package
 
 on:
@@ -88,8 +89,10 @@ jobs:
       - name: Publish
         run: |
           cd dist
+          # The web package is for a web server (docs/hosting.md), not for the release.
+          rm -f -- *"-web."*
           ls -l
-          for t in linux windows macos web; do
+          for t in linux windows macos; do
             ls -- *"-$t."* >/dev/null 2>&1 || echo "::warning::no $t package, re-run the failed jobs"
           done
           sha256sum -- * > SHA256SUMS.txt

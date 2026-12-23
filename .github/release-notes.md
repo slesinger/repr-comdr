@@ -5,7 +5,6 @@ Repair faulty Commodore 64s on a 3D workbench: multimeter, oscilloscope, logic p
 | Linux x86_64 | `*-linux.tar.gz` | unpack, run `./repr-comdr.x86_64` |
 | Windows x86_64 | `*-windows.zip` | unpack, run `repr-comdr.exe`; the file is not signed, so SmartScreen warns: *More info → Run anyway* |
 | macOS 11+ (Apple Silicon and Intel) | `*-macos.zip` | unpack; the app is not notarized, so macOS blocks it: run `xattr -cr repr-comdr.app` in Terminal, then open it |
-| Web | `*-web.zip` | for a web server, see [docs/hosting.md](https://github.com/slesinger/repr-comdr/blob/main/docs/hosting.md) |
 
 **Early version.** The packages are built automatically. The Windows and macOS ones have not been run on real computers yet: please [report](https://github.com/slesinger/repr-comdr/issues) how they behave.
 
