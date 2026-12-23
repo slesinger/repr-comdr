@@ -29,6 +29,7 @@ use crate::sid::FilterCap;
 mod inspect;
 mod load;
 mod scope;
+mod signals;
 mod smell;
 pub use load::{AMBIENT_C, PartLoad};
 pub use scope::ScopeColumn;
@@ -633,7 +634,8 @@ impl Simulation {
         // Colour RAM: the part wired to the VIC-II colour nibble D8-D11.
         let colour = |n: &str| data_bit(n).filter(|b| (8..12).contains(b)).map(|b| b - 8);
         if let Some(c) = self.board.components.iter().find(|c| {
-            c.kind != ComponentKind::Vic && c.pins.iter().any(|p| colour(&p.net).is_some())
+            !matches!(c.kind, ComponentKind::Vic | ComponentKind::Logic)
+                && c.pins.iter().any(|p| colour(&p.net).is_some())
         }) {
             let (sm, sv) = self.stuck_bits(c, colour);
             w.color_ram = ChipLink {
@@ -646,6 +648,13 @@ impl Simulation {
         }
         if let Some(r) = rom(ComponentKind::RomKernal) {
             w.rom = r;
+            // The ROM is selected through a gate of U3.
+            let gate = self.board.components_of(ComponentKind::Logic).find(|c| {
+                c.pins
+                    .iter()
+                    .any(|p| p.name.ends_with('Y') && p.net == "ROM_CS")
+            });
+            w.rom.alive &= gate.is_none_or(alive);
         }
         if let Some(r) = rom(ComponentKind::RomChar) {
             w.char_rom = r;
@@ -1386,7 +1395,7 @@ impl Simulation {
         self.voltages().get(net).copied().unwrap_or(0.0)
     }
 
-    /// Every supply pin of the chip sees its rail.
+    /// Every supply pin of the chip sees its rail and its control pins work.
     fn chip_powered(&self, c: &ComponentDef, v: &HashMap<String, f32>) -> bool {
         c.pins.iter().all(|p| match self.board.net(&p.net) {
             Some(n) if n.kind == NetKind::Dc => {
@@ -1395,6 +1404,7 @@ impl Simulation {
             }
             _ => true,
         }) && v.get("+5V").copied().unwrap_or(0.0) >= 5.0 * SUPPLY_TOLERANCE
+            && !self.control_pin_fault(c)
     }
 
     /// All chips of `kind` are alive and powered.
@@ -1681,7 +1691,17 @@ impl Simulation {
         if is_cold_node(net) {
             return LogicLevel::Floating;
         }
-        if let Some(l) = self.machine.as_ref().and_then(|m| m.probe(net)) {
+        if let Some(l) = self.held_level(net) {
+            return l;
+        }
+        // U3 stands between the PLA and the ROM: a dead gate wins over what
+        // the machine thinks of the select.
+        if net != "ROM_CS" {
+            if let Some(l) = self.machine.as_ref().and_then(|m| m.probe(net)) {
+                return l;
+            }
+        }
+        if let Some(l) = self.control_level(net) {
             return l;
         }
         if let Some(l) = self.stuck_port_level(net) {
@@ -1750,7 +1770,7 @@ impl Simulation {
                 }
             }
             // PLA outputs (active-low chip selects).
-            "KERNAL_CS" | "BASIC_CS" | "CASRAM" | "CASRAM_D" | "IO" | "CIA1_CS" => {
+            "KERNAL_CS" | "BASIC_CS" | "CASRAM" | "CASRAM_D" | "CIA1_CS" | "CIA2_CS" => {
                 driven_by_pla(self.cpu_running())
             }
             "CHAROM_CS" => driven_by_pla(self.vic_running()),
@@ -1863,6 +1883,9 @@ impl Simulation {
         if let Some(v) = self.rc_volts(net) {
             return Ok(v);
         }
+        if let Some(v) = self.analog_volts(net) {
+            return Ok(v);
+        }
         Ok(match self.board.net(net).map(|n| n.kind) {
             Some(NetKind::Dc) => self.rail(net),
             Some(NetKind::Ac | NetKind::Gnd) => 0.0,
@@ -1876,7 +1899,9 @@ impl Simulation {
                     }
                 }
                 LogicLevel::High => (v5 - 0.3).max(0.0),
-                LogicLevel::Pulsing => v5 * 0.45,
+                LogicLevel::Pulsing => self
+                    .high_share(net)
+                    .map_or(v5 * 0.45, |h| h * (v5 - 0.3) + (1.0 - h) * 0.08),
                 LogicLevel::Floating => 1.42,
             },
         })
@@ -2266,7 +2291,7 @@ mod tests {
         let s = off(vec![]);
         // Healthy: nothing conducts from the pump net or the zener to GND.
         assert_eq!(s.measure_ohms_to_gnd("C66", 1), Ok(None));
-        assert_eq!(s.measure_ohms_to_gnd("CR7", 2), Ok(None));
+        assert_eq!(s.measure_ohms_to_gnd("CR7", 1), Ok(None));
         let r = s.measure_ohms(("R100", 1), ("R100", 2)).unwrap().unwrap();
         assert!((r - 1800.0).abs() < 1.0, "{r}");
 
@@ -2276,7 +2301,7 @@ mod tests {
         let r = s.measure_ohms_to_gnd("C66", 1).unwrap().unwrap();
         assert!(r < 1.0, "{r}");
         // Through R100 the zener node sees the short as 1.8 k.
-        let r = s.measure_ohms_to_gnd("CR7", 2).unwrap().unwrap();
+        let r = s.measure_ohms_to_gnd("CR7", 1).unwrap().unwrap();
         assert!((r - 1800.0).abs() < 2.0, "{r}");
     }
 
@@ -2289,7 +2314,7 @@ mod tests {
         assert!(near(s.measure_ohms(("Q1", 2), ("Q1", 3)).unwrap(), 470.0)); // R1
         assert!(near(s.measure_ohms(("U6", 24), ("Q2", 3)).unwrap(), 1000.0)); // R3
         assert!(near(s.measure_ohms(("U9", 27), ("Q3", 3)).unwrap(), 10e3)); // R9
-        assert!(near(s.measure_ohms(("CR6", 2), ("F1", 2)).unwrap(), 560.0)); // R16
+        assert!(near(s.measure_ohms(("CR6", 1), ("F1", 2)).unwrap(), 560.0)); // R16
         // Two RP5 pull-ups in series between LORAM and HIRAM.
         assert!(near(
             s.measure_ohms(("U6", 29), ("U6", 28)).unwrap(),
@@ -2321,7 +2346,7 @@ mod tests {
         assert_eq!(fwd, None);
         assert!(rev.is_some_and(|v| (0.5..0.6).contains(&v)), "{rev:?}");
         // Bridge CR2: GND -> AC -> + is two rectifier diodes (~1.0 V).
-        let (fwd, rev) = s.measure_diode_to_gnd("CR2", 2).unwrap();
+        let (fwd, rev) = s.measure_diode_to_gnd("CR2", 1).unwrap();
         assert_eq!(fwd, None);
         assert!(rev.is_some_and(|v| (0.9..1.2).contains(&v)), "{rev:?}");
         // Base to collector of Q5 (red on base) is a junction too.
@@ -2392,9 +2417,11 @@ mod tests {
         assert_eq!(s.audio(), Audio::Silent);
         // CPU is clocked and runs (garbage), so the bus toggles...
         assert_eq!(s.probe_logic("U6", 7).unwrap(), LogicLevel::Pulsing);
-        // ...but the ROM chip select from the PLA is not driven.
-        assert_eq!(s.probe_logic("U4", 22).unwrap(), LogicLevel::Floating);
-        assert!((s.measure_dc("U4", 22).unwrap() - 1.42).abs() < 1e-3);
+        // ...but the chip selects from the PLA are not driven.
+        assert_eq!(s.probe_logic("U8", 15).unwrap(), LogicLevel::Floating);
+        assert!((s.measure_dc("U8", 15).unwrap() - 1.42).abs() < 1e-3);
+        // U3 reads its open inputs as high and keeps the ROM deselected.
+        assert_eq!(s.probe_logic("U4", 22).unwrap(), LogicLevel::High);
         // Supply on the board is fine; VIC-II still clocks the DRAM.
         assert!(s.measure_dc("U4", 28).unwrap() > 4.9);
         assert_eq!(s.probe_logic("U10", 5).unwrap(), LogicLevel::Pulsing);
@@ -2409,7 +2436,7 @@ mod tests {
         assert_eq!(s.audio(), Audio::Silent);
         assert!((s.measure_ac("F1", 1).unwrap() - 9.6).abs() < 1e-3);
         assert_eq!(s.measure_ac("F1", 2).unwrap(), 0.0);
-        assert_eq!(s.measure_dc("CR2", 2).unwrap(), 0.0);
+        assert_eq!(s.measure_dc("CR2", 1).unwrap(), 0.0);
         assert_eq!(s.measure_dc("U9", 28).unwrap(), 0.0);
     }
 
@@ -2502,10 +2529,10 @@ mod tests {
     fn healthy_sid_supply_chain() {
         let s = sim(vec![]);
         // Bridge: 9.6 V AC * sqrt(2) - 2 diode drops - ripple.
-        assert!(approx(s.measure_dc("CR2", 2).unwrap(), 11.38));
+        assert!(approx(s.measure_dc("CR2", 1).unwrap(), 11.38));
         // Charge pump stacks another AC peak on top.
         assert!(approx(s.measure_dc("Q5", 2).unwrap(), 22.56));
-        assert!(approx(s.measure_dc("CR7", 2).unwrap(), 9.6));
+        assert!(approx(s.measure_dc("CR7", 1).unwrap(), 9.6));
         assert!(approx(s.measure_dc("Q5", 1).unwrap(), 9.0));
         assert_eq!(s.probe_logic("Q3", 1).unwrap(), LogicLevel::Pulsing);
     }
@@ -2553,7 +2580,7 @@ mod tests {
         let s = sim(vec![Fault::Open {
             component: "CR3".into(),
         }]);
-        assert!(approx(s.measure_dc("CR2", 2).unwrap(), 11.38));
+        assert!(approx(s.measure_dc("CR2", 1).unwrap(), 11.38));
         assert_eq!(s.measure_dc("Q5", 2).unwrap(), 0.0);
         assert_eq!(s.audio(), Audio::Silent);
     }
@@ -2877,7 +2904,7 @@ mod tests {
         );
         assert_eq!(s.screen(), Screen::Emulated);
         assert_eq!(s.probe_logic("U8", 50).unwrap(), LogicLevel::Floating);
-        assert_eq!(s.probe_logic("U4", 22).unwrap(), LogicLevel::Floating);
+        assert_eq!(s.probe_logic("U8", 15).unwrap(), LogicLevel::Floating);
         assert_eq!(s.probe_logic("U6", 7).unwrap(), LogicLevel::Pulsing);
         assert!((0..25).all(|r| !diag_row(&s, r).contains("DIAGNOSTIC")));
     }
@@ -3302,7 +3329,7 @@ mod tests {
             remaining: 0.05,
         }]);
         // No filtering left: 2/pi of the 12.18 V peak.
-        assert!(approx(dc(&s, "CR2", 2), 7.76));
+        assert!(approx(dc(&s, "CR2", 1), 7.76));
         assert!(approx(dc(&s, "U9", 28), 9.0));
         assert_eq!(s.audio(), Audio::Ok);
     }
@@ -3394,13 +3421,13 @@ mod tests {
         let s = sim(vec![]);
         // P5 high: Q2 holds Q1's base at ground, motor pin dead.
         assert_eq!(s.probe_logic("U6", 24).unwrap(), LogicLevel::High);
-        assert_eq!(dc(&s, "CR1", 2), 0.0);
+        assert_eq!(dc(&s, "CR1", 1), 0.0);
         assert_eq!(dc(&s, "Q1", 1), 0.0);
         // Open Q2: the zener sets the base, the motor runs all the time.
         let s = sim(vec![Fault::Open {
             component: "Q2".into(),
         }]);
-        assert!(approx(dc(&s, "CR1", 2), 6.8));
+        assert!(approx(dc(&s, "CR1", 1), 6.8));
         assert!(approx(dc(&s, "Q1", 1), 6.15));
         // Open CR1 as well: the base follows 9V UNREG through R1.
         let s = sim(vec![
@@ -3422,14 +3449,14 @@ mod tests {
     #[test]
     fn tod_clock_reaches_both_cias() {
         let s = sim(vec![]);
-        assert_eq!(s.probe_logic("CR6", 2).unwrap(), LogicLevel::Pulsing);
+        assert_eq!(s.probe_logic("CR6", 1).unwrap(), LogicLevel::Pulsing);
         assert_eq!(s.probe_logic("U1", 19).unwrap(), LogicLevel::Pulsing);
         assert_eq!(s.probe_logic("U2", 19).unwrap(), LogicLevel::Pulsing);
         // Shorted filter cap: no TOD pulses, the inverter output sits high.
         let s = sim(vec![Fault::Short {
             component: "C44".into(),
         }]);
-        assert_eq!(s.probe_logic("U23", 2).unwrap(), LogicLevel::Low);
+        assert_eq!(s.probe_logic("U23", 1).unwrap(), LogicLevel::Low);
         assert_eq!(s.probe_logic("U2", 19).unwrap(), LogicLevel::High);
         // Dead U23: TOD floats.
         let s = sim(vec![Fault::Dead {

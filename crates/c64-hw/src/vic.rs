@@ -18,7 +18,8 @@
 
 use crate::cartridge::{CartPort, Cartridge};
 use crate::machine::{
-    BORDER_Y, CYCLES_PER_LINE, ChipLink, FRAME_H, FRAME_W, LINES_PER_FRAME, Wiring, noise,
+    BORDER_Y, CYCLES_PER_FRAME, CYCLES_PER_LINE, ChipLink, FRAME_H, FRAME_W, LINES_PER_FRAME,
+    Wiring, noise,
 };
 
 /// First raster line of the picture: text row 0 starts on line 51.
@@ -144,6 +145,17 @@ struct Column {
     color: u8,
 }
 
+/// What the chip did with the bus in one cycle.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct BusUse {
+    /// BA low: the CPU has to stop at its next read.
+    pub ba_low: bool,
+    /// AEC low in the second half as well: the CPU is off the bus.
+    pub takes_bus: bool,
+    /// The first half fetched a byte of the display window.
+    pub graphics: bool,
+}
+
 pub(crate) struct Vic {
     regs: [u8; 64],
     /// Interrupt flags ($D019) and the cycle /IRQ went low.
@@ -168,6 +180,8 @@ pub(crate) struct Vic {
     matrix: [(u8, u8); 40],
     /// How many cycles in a row BA has been low.
     ba_count: u8,
+    /// The last frame of cycles, entry = cycle since power-up modulo frame.
+    bus_log: Vec<BusUse>,
 
     /// The byte fetched in the last cycle and the one being shifted out.
     fetched: Option<Column>,
@@ -207,6 +221,7 @@ impl Vic {
             column: 0,
             matrix: [(0, 0); 40],
             ba_count: 0,
+            bus_log: vec![BusUse::default(); CYCLES_PER_FRAME as usize],
             fetched: None,
             shown: Column::default(),
             pair_phase: false,
@@ -232,6 +247,11 @@ impl Vic {
     /// The last complete picture, one colour number per pixel.
     pub fn picture(&self) -> &[u8] {
         &self.picture
+    }
+
+    /// What each cycle of the last frame did on the bus.
+    pub fn bus_log(&self) -> &[BusUse] {
+        &self.bus_log
     }
 
     /// The CPU has to stop at its next read.
@@ -317,8 +337,14 @@ impl Vic {
     /// Do every cycle up to and including `to`.
     pub fn run(&mut self, to: u64, mem: &VicMem) {
         while self.next <= to {
+            let at = (self.next % CYCLES_PER_FRAME) as usize;
             self.next += 1;
             self.step(mem);
+            self.bus_log[at] = BusUse {
+                ba_low: self.ba_count > 0,
+                takes_bus: self.ba_count > 3,
+                graphics: self.display && (16..=55).contains(&self.cycle),
+            };
             self.cycle += 1;
             if u64::from(self.cycle) > CYCLES_PER_LINE {
                 self.cycle = 1;

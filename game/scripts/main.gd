@@ -3186,7 +3186,9 @@ func _capture_scope() -> void:
 		if ch.part == "":
 			ui.scope_info[i].text = "not hooked"
 			continue
-		ch.trace = bench.scope(ch.part, ch.pin, window, SCOPE_W)
+		# Yellow triggers for both, so that they show the same moment.
+		var trig := scope_ch[0] if scope_ch[0].part != "" and not bench.is_removed(scope_ch[0].part) else ch
+		ch.trace = bench.scope_triggered(trig.part, trig.pin, ch.part, ch.pin, window, SCOPE_W)
 		_autoset(ch, i)
 		ui.scope_info[i].text = "%s pin %s  %s   %s V/div" % [ch.part, _pin_label(ch.part, ch.pin),
 			_pin_name(ch.part, ch.pin), str(ch.vdiv)]

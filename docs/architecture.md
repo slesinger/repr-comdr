@@ -83,6 +83,9 @@ odpovídá:
   naskriptované.
 - **Logická sonda** na sběrnici (A0–A15, D0–D7, R/W, chip selecty) ukazuje, co se
   na lince opravdu dělo za poslední 2 s (jako prodloužení pulzů u skutečné sondy).
+  Vybavovací signály I/O (/VIC, /SID, IO1, IO2), /CS ROM za hradlem U3, RAM R/W,
+  /IRQ, /NMI, porty obou CIA, sériová sběrnice i P0–P3 se zaznamenávají také
+  (`machine/trace.rs`).
 - **Obraz:** VIC-II (`src/vic.rs`) kreslí 384×272 bodů cyklus po cyklu a čte
   paměť přes stejnou vrstvu závad (vadná DRAM = smetí na obrazovce, i ve
   spritech). Paleta: měření Pepto (jen čísla).
@@ -297,7 +300,7 @@ studený spoj). Lupa ukáže prasklinu v cestě u plošky. Případ 013 (přeru�
 napájení U5 po polité kávě, past pro toho, kdo jen vymění ROM).
 
 **Adresní piny DRAM:** U10/U11 mají v datech i multiplexované adresní vstupy
-A0–A7 (sítě MA0–MA7; pinout z datasheetu 41464, zatím jen jeden zdroj).
+A0–A7 (sítě MA0–MA7; pinout z datasheetu 41464, deska prohazuje A0 a A6).
 Zaseknutý adresní pin (`stuck_pin` na A0–A7) vynutí ten bit v adrese řádku
 i sloupce, ale jen v tom jednom čipu: paměť se zrcadlí, test RAM skončí dřív
 (méně BYTES FREE) a text se objeví dvakrát. Případ 014 (U10 A7 trvale nízko).
@@ -414,7 +417,8 @@ Test hlídá, že každý díl desky 250469 má aspoň jeden odkaz.
 ## Co umí první vertikální řez
 
 - Případ 001: mrtvá PLA (U8) → LED svítí, černá obrazovka. Logická sonda ukáže,
-  že sběrnice CPU pulzuje, ale /CS KERNAL ROM (U4 pin 22) „plave“.
+  že sběrnice CPU pulzuje, ale výběr /KERNAL na U8 pinu 15 „plave“. (Na U4 pinu 22
+  je klidná jednička: hradlo U3 čte plovoucí vstupy jako 1.)
 - Případ 002: přerušená pojistka F1 → obraz OK, bez zvuku, chybí 9 V AC za pojistkou.
 - Případ 003: vadná DRAM U11, zaseknutý D7 → černá obrazovka; diagnostická
   cartridge bliká 8× (podle deníku Retro Repairs).
@@ -519,7 +523,7 @@ Test hlídá, že každý díl desky 250469 má aspoň jeden odkaz.
    ze schématu 252312. Hotovo: logické čipy U3, U18, U21, U22, U23 (druh
    `logic`) a obvod resetu; C58 (+5 V), motor kazetofonu (Q1/Q2/CR1: P5
    v 1 = motor stojí, otevřený Q2 nebo mrtvé CPU = motor běží), TOD hodiny
-   CIA (9 V AC → 560 Ω → CR6 3 V + C44 → U23 pin 2/1 → pin 19 obou CIA),
+   CIA (9 V AC → 560 Ω → CR6 3 V + C44 → U23 pin 1/2 → pin 19 obou CIA),
    napájení Super PLA (VSS 16/33/48, VDD 64); vypínač SW1 (druh `switch`, 9 V AC
    i +5 V; závada `open` = opotřebené kontakty), blokování C7, C35–C37, C39,
    C40, C55, C69; U21 zatím jen z rozpisky dílů, U23 na fotce
@@ -535,7 +539,8 @@ Test hlídá, že každý díl desky 250469 má aspoň jeden odkaz.
    R14, R16, R100 a odporové sítě (druh `resistor_network`, společný pin
    `C`) RP3, RP4 (A12-A15), RP5, RP6 (pull-upy RESET/EXTRES), R101 v
    /CASRAM (logika bere CASRAM a CASRAM_D jako jeden signál), R17 (s C59
-   power-on RC u U23 pin 11). Chybí R19 (sken neukazuje jasně druhý konec) a piny packů na sítích mimo model;
+   RC klávesy RESTORE u U23 pin 11) a všechny piny odporových sítí. Chybí R19
+   (sken neukazuje jasně druhý konec);
    R2 a R8 se na 8580 neosazují.
    Diodový test „Diode“ (oba směry proti GND): přechody `Junction`
    (zenerky, B-E/B-C tranzistorů, můstek, nábojová pumpa), měřicí proud
@@ -572,7 +577,7 @@ Test hlídá, že každý díl desky 250469 má aspoň jeden odkaz.
    čip ten bit nebudí, jeho vstup čte 1 při zápisu i u VIC-II při každém
    načtení z paměti; diagnostická cartridge hlásí CIA/SID BAD, u VIC-II
    kreslí špatné znaky; zakázka 018 studený spoj U7 D3).
-   Dál: pin A13 u U4 (síť neověřena); ~~zvuk ze SID~~
+   ~~Pin A13 u U4~~ (hotovo: na desce vede na A14); ~~zvuk ze SID~~
    (hotovo), ~~filtr SID, ring modulace a hard sync~~ (hotovo: stavově
    proměnný filtr se dvěma integrátory, jejichž zisk určují kondenzátory
    C70/C71 na pinech CAP1A/B a CAP2A/B, 22 nF podle schématu Rev B a
@@ -595,14 +600,26 @@ Test hlídá, že každý díl desky 250469 má aspoň jeden odkaz.
    Dva průběhy sdílejí obrazovku nad sebou, 0 V značí šipka vlevo.
    Obrazovka je plovoucí, 10×8
    dílků, časová základna 10 ms–100 ns/dílek, V/dílek automaticky, živě 5×
-   za sekundu. Průběh je model nad úrovněmi simulace, ne záznam po cyklech:
-   9 V AC sinus 50 Hz, výstup můstku pila zvlnění 100 Hz (vyschlý C63 ji
+   za sekundu. Spouští se sestupnou hranou; žlutá sonda spouští i modrou, takže
+   oba kanály ukazují stejný okamžik (`scope_triggered`). **Každá nožička každého
+   čipu a kontakt každého konektoru má v datech desky pin** (hlídá to test ve hře
+   proti KiCad replice) a něco ukazuje. Číslicové linky kreslí skutečný záznam:
+   posledních 19 656 cyklů sběrnice a posledních 4096 změn portů a přerušení.
+   Jádro počítá celé cykly, poloha hrany uvnitř cyklu (/RAS, /CAS, multiplex
+   MA0–MA7, půlcyklus VIC-II) je podle obvyklého časování C64; BA a AEC jsou
+   skutečný záznam z VIC-II (špatné řádky i sprity, `Vic::bus_log`), CPU na nich
+   opravdu stojí a cykly sběrnice jsou na svém místě v řádku. Jen adresy a data
+   přístupů VIC-II jsou náhodné bity. SYNC/LUM, COLOR a kompozit kreslí obraz z TV po
+   řádcích. **Odhady k ověření měřením:** úrovně videa, krystal U20, klidové
+   napětí CAP1/CAP2 a EXT IN na SID. Vývody bez cesty (N.C.) plavou i ve hře.
+   Zaseknutý řídicí pin drží celou síť; čip s utrženým nebo zaseknutým řídicím
+   pinem (/CS, R/W, PHI2, /RAS…) nepracuje (`sim/signals.rs`). Zaseknuté /IRQ
+   nebo /NMI je vidět na pinech, běžící program ho zatím nepocítí.
+   Dále: 9 V AC sinus 50 Hz, výstup můstku pila zvlnění 100 Hz (vyschlý C63 ji
    zvětší), ostatní napájení rovně, hodiny PHI0/PHI2/DOTCLK/COLORCLK
-   obdélník se skutečnou frekvencí, aktivní sběrnice náhodné bity po cyklu
-   CPU, plovoucí vstup ~1,4 V se šumem. Rychlejší signál než sloupec =
+   obdélník se skutečnou frekvencí, plovoucí vstup ~1,4 V se šumem. Rychlejší signál než sloupec =
    obálka. Na AUDIO (SID pin 27), Q3_BASE a AUD_OUT je skutečný výstup SID
-   za posledních 100 ms na stejnosměrném posunu. Dál: logické průběhy z
-   cyklové emulace.
+   za posledních 100 ms na stejnosměrném posunu.
 5. **Fotky dílů jako textury** (vlastní fotky, evidované v `THIRD_PARTY.md`).
    Hotovo napojení: `part_textures.gd`, seznam `game/textures/parts/parts.cfg`,
    ořez `tools/part_photo.py`, postup v `docs/textures.md`. Chybí samotné fotky.
