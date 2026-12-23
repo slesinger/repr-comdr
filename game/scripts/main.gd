@@ -1647,6 +1647,7 @@ func _on_power(on: bool) -> void:
 		_after_part_change("PSU")
 		ui.log.text = "The power supply is plugged in again."
 	bench.set_power(on)
+	_screen_seen = ""
 	if on:
 		if not ui.screen_panel.visible:
 			_show_screen_panel(true)  # #112
@@ -1923,6 +1924,10 @@ func _update_tv_picture() -> void:
 		tv_texture.update(img)
 
 
+var _cpu_seen := false  # the CPU ran when _process last looked
+var _screen_seen := ""
+
+
 func _process(delta: float) -> void:
 	if bench:
 		# Time runs on the bench (parts warm up and cool down); the 6510 runs
@@ -1957,6 +1962,9 @@ func _process(delta: float) -> void:
 		if thermal_on and _thermal_t >= 0.25:
 			_thermal_t = 0.0
 			_paint_thermal()
+		if bench.is_running() != _cpu_seen:
+			_cpu_seen = not _cpu_seen
+			_refresh()  # out of the power-on reset
 		if n > 0 and bench.is_running():
 			_push_audio()
 			_update_tv_picture()
@@ -1964,7 +1972,10 @@ func _process(delta: float) -> void:
 			_tv_judge_t += n * EMU_FRAME
 			if _tv_judge_t > 0.5:  # what the TV shows changes as it boots
 				_tv_judge_t = 0.0
-				_show_tv_symptom(bench.screen())
+				var seen: String = bench.screen()
+				if seen != _screen_seen:
+					_screen_seen = seen
+					_refresh()  # booted: the keyboard and the drive answer now
 	_sync_screen_panel()
 	if smell_map != null:
 		if smell_map.tick(delta):
@@ -2988,7 +2999,7 @@ func _pin_clicked(hit: Dictionary) -> void:
 # moves the active probe there.
 const SCOPE_W := 400
 const SCOPE_H := 320
-const TIMEBASES := [["10 ms", 10e-3], ["1 ms", 1e-3], ["100 µs", 100e-6], ["10 µs", 10e-6],
+const TIMEBASES := [["100 ms", 100e-3], ["10 ms", 10e-3], ["1 ms", 1e-3], ["100 µs", 100e-6], ["10 µs", 10e-6],
 	["1 µs", 1e-6], ["100 ns", 100e-9]]
 const VOLTS_DIV := [0.5, 1.0, 2.0, 5.0, 10.0]
 const CH_COLORS := [Color(1.0, 0.85, 0.15), Color(0.3, 0.6, 1.0)]
@@ -3027,7 +3038,7 @@ func _build_scope_panel(layer: CanvasLayer) -> void:
 	ui.timebase = OptionButton.new()
 	for tb in TIMEBASES:
 		ui.timebase.add_item(tb[0] + "/div")
-	ui.timebase.select(1)
+	ui.timebase.select(2)
 	ui.timebase.item_selected.connect(func(_i: int) -> void: _capture_scope())
 	head.add_child(ui.timebase)
 	var close := Button.new()

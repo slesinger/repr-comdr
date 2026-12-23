@@ -216,6 +216,8 @@ pub struct Simulation {
     board: Board,
     faults: Vec<Fault>,
     powered: bool,
+    /// Cycles since the power came on.
+    on_cycles: u64,
     /// Log of things that happened (damage on power-up etc.), for the UI.
     events: Vec<String>,
     cartridge: Option<Cartridge>,
@@ -267,6 +269,7 @@ impl Simulation {
             board,
             faults,
             powered: false,
+            on_cycles: 0,
             events: Vec::new(),
             cartridge: None,
             harness: false,
@@ -303,18 +306,8 @@ impl Simulation {
             self.typed = false;
             self.verdict = None;
             self.apply_power_on_damage();
-            if self.cpu_running() {
-                let boot =
-                    |w| Machine::with_firmware(w, self.cartridge.clone(), self.firmware.clone());
-                let (machine, reference) = (boot(self.wiring()), boot(self.healthy_wiring()));
-                let machine = self.machine.insert(machine);
-                self.reference = Some(reference);
-                // The C64's reset line resets the drive too.
-                if let Some(mut d) = self.drive.take() {
-                    d.reset();
-                    *machine.drive_mut() = Some(d);
-                }
-            }
+            self.on_cycles = 0;
+            self.start_cpu();
         } else if !on {
             self.powered = false;
             if let Some(mut m) = self.machine.take() {
@@ -324,12 +317,29 @@ impl Simulation {
         }
     }
 
+    /// The CPU starts once the power-on reset lets it go.
+    fn start_cpu(&mut self) {
+        if self.machine.is_some() || !self.cpu_running() {
+            return;
+        }
+        let boot = |w| Machine::with_firmware(w, self.cartridge.clone(), self.firmware.clone());
+        let (machine, reference) = (boot(self.wiring()), boot(self.healthy_wiring()));
+        let machine = self.machine.insert(machine);
+        self.reference = Some(reference);
+        // The C64's reset line resets the drive too.
+        if let Some(mut d) = self.drive.take() {
+            d.reset();
+            *machine.drive_mut() = Some(d);
+        }
+    }
+
     /// Run long enough for the machine to boot (2 s), as a customer would
     /// wait before judging the screen.
     pub fn settle(&mut self) {
         // The original KERNAL's RAM test takes longer than ours.
         let slow = if self.firmware.has_basic() { 2 } else { 1 };
-        self.run(slow * BOOT_FRAMES * crate::machine::CYCLES_PER_FRAME);
+        let held = self.reset_cycles().unwrap_or(0).saturating_sub(self.on_cycles);
+        self.run(held + slow * BOOT_FRAMES * crate::machine::CYCLES_PER_FRAME);
     }
 
     /// Put other contents into the ROM chips, from the next power-on.
@@ -509,6 +519,24 @@ impl Simulation {
     /// Advance the running machine by `cycles` CPU cycles (about 1 MHz).
     /// Time passes for the parts' temperatures too, with the power on or off.
     pub fn run(&mut self, cycles: u64) {
+        if self.powered && self.machine.is_none() {
+            // Up to the moment /RES is released, then on with the CPU.
+            let held = self
+                .reset_cycles()
+                .map_or(0, |at| at.saturating_sub(self.on_cycles));
+            if held > 0 && held <= cycles {
+                self.pass(held);
+                self.start_cpu();
+                return self.pass(cycles - held);
+            }
+        }
+        self.pass(cycles);
+    }
+
+    fn pass(&mut self, cycles: u64) {
+        if self.powered {
+            self.on_cycles += cycles;
+        }
         for m in [&mut self.machine, &mut self.reference]
             .into_iter()
             .flatten()
@@ -1077,11 +1105,11 @@ impl Simulation {
         st
     }
 
-    /// Voltage of an RC timing net: a capacitor with a `pullup_ohms` param
-    /// charged from +5 V (250469: C43 via RP3, power-on reset). Only the
-    /// settled value counts here: a healthy or dried capacitor ends at +5 V,
-    /// a leaky one forms a divider with the pull-up, a shorted one holds 0 V.
-    fn rc_volts(&self, net: &str) -> Option<f32> {
+    /// An RC timing net: a capacitor with a `pullup_ohms` param charged from
+    /// +5 V (250469: C43 via RP3, power-on reset). Gives the voltage it ends
+    /// at and the time constant in seconds. A leaky capacitor forms a divider
+    /// with the pull-up, a dried one charges faster, a shorted one holds 0 V.
+    fn rc_curve(&self, net: &str) -> Option<(f32, f32)> {
         let c = self
             .board
             .components_of(ComponentKind::Capacitor)
@@ -1092,14 +1120,43 @@ impl Simulation {
             })?;
         let v5 = if self.powered { self.rail("+5V") } else { 0.0 };
         let caps = self.caps_on(net);
-        Some(if caps.short {
-            0.0
-        } else if caps.leak_s > 0.0 {
-            let r = 1.0 / caps.leak_s;
-            v5 * r / (c.param("pullup_ohms", 0.0) + r)
+        if caps.short {
+            return Some((0.0, 0.0));
+        }
+        let pullup = c.param("pullup_ohms", 0.0);
+        // Leakage in parallel with the pull-up, as the capacitor sees it.
+        let r = pullup / (1.0 + pullup * caps.leak_s);
+        Some((v5 * r / pullup.max(f32::EPSILON), r * caps.uf * 1e-6))
+    }
+
+    /// Voltage of an RC timing net `s` seconds after the power came on. It
+    /// starts at 0 V: with the power off it empties back through the pull-up.
+    fn rc_volts_at(&self, net: &str, s: f32) -> Option<f32> {
+        let (end, tau) = self.rc_curve(net)?;
+        Some(if tau > 0.0 {
+            end * (1.0 - (-s.max(0.0) / tau).exp())
         } else {
-            v5
+            end
         })
+    }
+
+    fn rc_volts(&self, net: &str) -> Option<f32> {
+        self.rc_volts_at(net, self.on_cycles as f32 / crate::sid::PAL_CLOCK_HZ as f32)
+    }
+
+    /// Cycles from power-on until C43 is charged to the threshold of the
+    /// Schmitt trigger, which releases /RES: about 0.3 s with good parts.
+    /// `None`: it never gets there. Boards without the RC net: 0.
+    fn reset_cycles(&self) -> Option<u64> {
+        let Some((end, tau)) = self.rc_curve("RESET_RC") else {
+            return Some(0);
+        };
+        if end < LS14_VT_PLUS {
+            return None;
+        }
+        let s = -tau * (1.0 - LS14_VT_PLUS / end).ln();
+        // One cycle more, so that rounding cannot leave it just below.
+        Some((f64::from(s) * crate::sid::PAL_CLOCK_HZ).ceil() as u64 + 32)
     }
 
     fn apply_power_on_damage(&mut self) {
@@ -1467,16 +1524,16 @@ impl Simulation {
     /// and the CPU never starts. A dead U22 lets the pull-up win. Boards
     /// without these nets have no modelled reset and are always released.
     fn reset_level(&self) -> LogicLevel {
-        let schmitt = self
-            .logic_driver("RESET_N", || self.schmitt_out())
-            .unwrap_or(LogicLevel::Low);
-        match self.logic_driver("RESET", || {
-            if schmitt == LogicLevel::Low {
-                LogicLevel::High
-            } else {
-                LogicLevel::Low
-            }
-        }) {
+        self.reset_level_if(self.reset_rc_level() == LogicLevel::High)
+    }
+
+    /// /RES with C43 charged above the Schmitt threshold, or not yet.
+    fn reset_level_if(&self, charged: bool) -> LogicLevel {
+        let held = match self.schmitt_if(charged) {
+            LogicLevel::Low => LogicLevel::High,
+            _ => LogicLevel::Low,
+        };
+        match self.logic_driver("RESET", || held) {
             // Open collector: an undriven output is pulled up (RP6).
             None | Some(LogicLevel::Floating) | Some(LogicLevel::High) => LogicLevel::High,
             Some(l) => l,
@@ -1492,12 +1549,15 @@ impl Simulation {
         }
     }
 
-    /// U23 pin 6, the inverted RC level.
-    fn schmitt_out(&self) -> LogicLevel {
-        match self.reset_rc_level() {
-            LogicLevel::Low => LogicLevel::High,
-            _ => LogicLevel::Low,
-        }
+    /// U23 pin 6, the inverted RC level. Low on a board without the chip.
+    fn schmitt_if(&self, charged: bool) -> LogicLevel {
+        let out = if charged {
+            LogicLevel::Low
+        } else {
+            LogicLevel::High
+        };
+        self.logic_driver("RESET_N", || out)
+            .unwrap_or(LogicLevel::Low)
     }
 
     fn reset_released(&self) -> bool {
@@ -1733,7 +1793,8 @@ impl Simulation {
                 }
             }
             "AUD_OUT" => self.audio_out_level(),
-            "PHI2" if self.cpu_running() => LogicLevel::Pulsing,
+            // The CPU passes its clock on during reset, too.
+            "PHI2" if self.vic_running() && self.works(ComponentKind::Cpu) => LogicLevel::Pulsing,
             "PHI0" | "PHI2" => LogicLevel::Low,
             "RESET" | "EXTRES" => self.reset_level(),
             "CASS_MOTOR_CTL" | "Q2_BASE" if self.cpu_port_high(&self.voltages()) => {
@@ -1759,9 +1820,7 @@ impl Simulation {
                 })
                 .unwrap_or(LogicLevel::Floating),
             "RESET_RC" => self.reset_rc_level(),
-            "RESET_N" => self
-                .logic_driver("RESET_N", || self.schmitt_out())
-                .unwrap_or(LogicLevel::Floating),
+            "RESET_N" => self.schmitt_if(self.reset_rc_level() == LogicLevel::High),
             n if is_bus_line(n) => {
                 if self.cpu_running() {
                     LogicLevel::Pulsing
@@ -2446,7 +2505,7 @@ mod tests {
             let mut s = off(faults);
             s.insert_cartridge(Cartridge::diagnostic()).unwrap();
             s.set_power(true);
-            s.run(250 * crate::machine::CYCLES_PER_FRAME);
+            s.run(265 * crate::machine::CYCLES_PER_FRAME);
             s.take_audio().iter().filter(|x| x.abs() > 0.05).count()
         };
         assert!(loud(vec![]) > 1000);
@@ -2805,7 +2864,7 @@ mod tests {
         let mut s = Simulation::new(builtin::board("250469").unwrap(), faults);
         s.insert_cartridge(Cartridge::diagnostic()).unwrap();
         s.set_power(true);
-        s.run(frames * crate::machine::CYCLES_PER_FRAME);
+        s.run(s.reset_cycles().unwrap_or(0) + frames * crate::machine::CYCLES_PER_FRAME);
         s
     }
 
@@ -3259,7 +3318,9 @@ mod tests {
         }]);
         assert_eq!(s.probe_logic("U23", 6).unwrap(), LogicLevel::Floating);
         assert_eq!(s.probe_logic("U6", 40).unwrap(), LogicLevel::Low);
-        assert_eq!(s.probe_logic("U6", 39).unwrap(), LogicLevel::Low);
+        // Its clock goes through, but it fetches nothing.
+        assert_eq!(s.probe_logic("U6", 39).unwrap(), LogicLevel::Pulsing);
+        assert_eq!(s.probe_logic("U6", 7).unwrap(), LogicLevel::Floating);
         assert_eq!(s.screen(), Screen::Black);
 
         // Reset driver output stuck low: same symptom, U23 itself is fine.
@@ -3291,7 +3352,8 @@ mod tests {
 
     #[test]
     fn healthy_capacitors_keep_the_designed_rails() {
-        let s = sim(vec![]);
+        let mut s = sim(vec![]);
+        s.run(5_000_000); // C43 takes a few seconds for the last bit
         assert!(approx(dc(&s, "C63", 1), 11.38));
         assert!(approx(dc(&s, "C66", 1), 22.56));
         assert!(approx(dc(&s, "C43", 1), 5.05));
@@ -3378,6 +3440,71 @@ mod tests {
         // 0.236 A out of 330 uF, recharged at 50 Hz: about 7.1 V average sag.
         assert!(approx(dc(&s, "C66", 1), 22.56 - 7.14));
         assert_eq!(s.audio(), Audio::Ok);
+    }
+
+    /// Seconds /RES stays low after the power comes on.
+    fn reset_pulse(faults: Vec<Fault>) -> f64 {
+        let mut s = off(faults);
+        s.set_power(true);
+        let mut ms = 0;
+        while s.probe_logic("U6", 40).unwrap() == LogicLevel::Low && ms < 2000 {
+            assert!(s.machine().is_none(), "the CPU waits for /RES");
+            s.run(985);
+            ms += 1;
+        }
+        f64::from(ms) / 1000.0
+    }
+
+    #[test]
+    fn reset_is_low_first_and_then_settles() {
+        // C43 220 uF over 3.3 k to 1.7 V: 0.3 s.
+        let good = reset_pulse(vec![]);
+        assert!((0.25..0.35).contains(&good), "{good} s");
+        // Dried to a tenth: a tenth of the time.
+        let dried = reset_pulse(vec![Fault::Dried {
+            component: "C43".into(),
+            remaining: 0.1,
+        }]);
+        assert!((0.02..0.05).contains(&dried), "{dried} s");
+        // A little leakage: later.
+        let leaky = reset_pulse(vec![Fault::Leaky {
+            component: "C43".into(),
+            ohms: 2_500.0,
+        }]);
+        assert!(leaky > good && leaky < 2.0, "{leaky} s");
+        // Dead U23: never.
+        assert_eq!(
+            reset_pulse(vec![Fault::Dead {
+                component: "U23".into()
+            }]),
+            2.0
+        );
+    }
+
+    #[test]
+    fn scope_keeps_the_power_on_reset() {
+        let mut s = off(vec![]);
+        s.set_power(true);
+        // At once: the pin is low and the capacitor empty, the clock runs.
+        assert!(dc(&s, "U6", 40) < 0.2 && dc(&s, "U23", 5) < 0.1);
+        assert_eq!(s.probe_logic("U6", 39).unwrap(), LogicLevel::Pulsing);
+        s.settle();
+        assert!(dc(&s, "U23", 5) > 4.5);
+        // One second across, long after: low, then high, no way back.
+        let t = s.scope("U6", 40, 1.0, 100).unwrap();
+        let rise = t.iter().position(|c| c.1 > 4.0).unwrap();
+        assert!((38..=42).contains(&rise), "{rise}");
+        assert!(t[..rise].iter().all(|c| c.1 < 0.5));
+        assert!(t[rise + 1..].iter().all(|c| c.0 > 4.0));
+        // The capacitor charges in a curve; U23 pin 6 is the inverse.
+        let rc = s.scope("U23", 5, 1.0, 100).unwrap();
+        assert!(rc.windows(2).all(|w| w[1].1 >= w[0].1));
+        assert!((1.4..2.0).contains(&rc[rise].1), "{}", rc[rise].1);
+        let n = s.scope("U23", 6, 1.0, 100).unwrap();
+        assert!(n[rise - 5].0 > 4.0 && n[rise + 5].1 < 0.5);
+        // A fast timebase shows the present: high.
+        let fast = s.scope("U6", 40, 1e-3, 50).unwrap();
+        assert!(fast.iter().all(|c| c.0 > 4.0));
     }
 
     #[test]

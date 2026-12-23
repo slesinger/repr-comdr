@@ -16,6 +16,12 @@ func check(cond: bool, what: String) -> void:
 		printerr("  FAIL ", what)
 
 
+## Let the power-on reset pass (0.3 s): then the CPU runs.
+func out_of_reset(b: RepairBench) -> void:
+	for i in 18:
+		b.run_frame()
+
+
 func bench_has_cart(scene: Node) -> bool:
 	return scene.bench.has_cart()
 
@@ -43,7 +49,9 @@ func _initialize() -> void:
 	b.set_power(false)
 	check(b.replace("U8") == "", "replace U8 powered off")
 	b.set_power(true)
-	check(b.is_running(), "the 6510 runs our KERNAL")
+	check(not b.is_running() and b.probe_logic("U6", 40) == "low", "/RES is low right after power-on")
+	out_of_reset(b)
+	check(b.is_running() and b.probe_logic("U6", 40) == "high", "/RES is high: the 6510 runs our KERNAL")
 	b.boot()
 	check(b.screen() == "ready", "READY after replacing PLA: " + b.screen())
 	check(b.probe_logic("U4", 22) == "pulsing", "KERNAL /CS pulses while the KERNAL runs")
@@ -107,7 +115,7 @@ func _initialize() -> void:
 		b.load_case(c)
 		b.insert_diag_cart()
 		b.set_power(true)
-		for i in 250:
+		for i in 268:
 			b.run_frame()
 		var loud := 0
 		for x in b.take_audio():
@@ -133,6 +141,7 @@ func _initialize() -> void:
 	check(b.insert_diag_cart() == "", "plug diagnostic cartridge")
 	b.set_power(true)
 	check(b.insert_diag_cart() != "", "cartridge refused while powered")
+	out_of_reset(b)
 	check(b.screen() == "emulated", "cartridge program drives the TV: " + b.screen())
 	for i in 20:
 		b.run_frame()
@@ -191,8 +200,9 @@ func _initialize() -> void:
 	scene.ui.cart.button_pressed = true
 	check(scene.bench.cart_kind() == "diag", "diag cart back in")
 	scene.ui.power.button_pressed = true
+	out_of_reset(scene.bench)
 	await process_frame
-	await process_frame
+	scene._process(0.02)
 	check(scene.tv_texture != null, "TV shows the emulated picture")
 	check(scene.audio_player != null and scene.audio_player.playing, "speaker stream plays")
 	scene._push_audio()
@@ -432,7 +442,7 @@ func _initialize() -> void:
 	# The serial and cassette ports have their own symptoms.
 	scene._load_case("047_wobbly_socket")
 	scene.ui.power.button_pressed = true
-	scene.bench.wait(2.0)
+	scene.bench.wait(2.5)
 	scene._refresh()
 	check(scene.ui.sym_disk.text == "DEVICE NOT PRESENT", "disk symptom: " + scene.ui.sym_disk.text)
 	check(scene.ui.sym_tape.text == "ok", "tape symptom: " + scene.ui.sym_tape.text)
@@ -443,7 +453,7 @@ func _initialize() -> void:
 	check(scene.bench.evaluate() == "fixed", "the socket's pin is resoldered: " + scene.ui.log.text)
 	scene._load_case("049_runaway_tape")
 	scene.ui.power.button_pressed = true
-	scene.bench.wait(2.0)
+	scene.bench.wait(2.5)
 	scene._refresh()
 	check(scene.ui.sym_tape.text == "NEVER STOPS", "tape symptom: " + scene.ui.sym_tape.text)
 	check(scene.ui.sym_disk.text == "ok", "disk symptom: " + scene.ui.sym_disk.text)
@@ -533,8 +543,10 @@ func _initialize() -> void:
 	scene._load_case("004_char_rom")
 	scene.ui.screen_toggle.button_pressed = true
 	scene.ui.power.button_pressed = true
+	out_of_reset(scene.bench)
 	for i in 3:
 		await process_frame
+		scene._process(0.02)
 	check(scene.ui.screen_panel.visible and scene.ui.screen_pic.texture == scene.tv_texture
 		and scene.tv_texture != null, "screen panel shows the emulated picture")
 	scene._show_screen_panel(false)
@@ -605,7 +617,7 @@ func _initialize() -> void:
 	for p in scene.component_data["U6"].pins:
 		if p.name.contains("PHI0") or p.name.contains("Φ0"):
 			phi = p.number
-	scene.ui.timebase.select(4)
+	scene.ui.timebase.select(5)
 	# Clicks on pins (#95), as the ray from above hits them.
 	var click_pin := func(d: String, pin: int) -> void:
 		var at_pin: Vector3 = scene.board_root.global_transform * scene._pin_spot(d, pin, Vector3.INF)
