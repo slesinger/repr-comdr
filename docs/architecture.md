@@ -305,7 +305,8 @@ ale jen když je kabel zdroje zapojený, a také zapojení a odpojení zdroje
 odpojený zdroj při zapnutí samy zapojí (za běžný bod).
 
 Pracovní plocha (#113, `game/scripts/workspace.gd`): levé tažení za věc na
-stole ji posune, jinde posouvá pohled. Věci se neotáčejí, nepřekrývají se a
+stole ji posune, jinde posouvá pohled. Deska C64, zdroj, disketová mechanika
+a TV stojí pevně (`FIXED` ve `workspace.gd`), tažení za ně posouvá pohled. Věci se neotáčejí, nepřekrývají se a
 nejdou položit na desku ani na zavřený počítač. Místa se ukládají do
 `user://settings.cfg`, sekce `workspace`; vyjmuté díly se posouvat dají, ale
 neukládají se. „Reset workspace“ v Settings vrátí vše na výchozí místa. Co

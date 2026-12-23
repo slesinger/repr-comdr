@@ -1323,12 +1323,16 @@ func _workspace_tests(scene: Node) -> void:
 	check(scene.workspace.places.is_empty(), "everything at home")
 	# The headless window is tiny: drags are given in world points.
 	var screen := func(x: float, y: float, z: float) -> Vector2: return scene.camera.unproject_position(Vector3(x, y, z))
-	for name: String in ["meter", "drive", "tv", "PSU", "KB1", "case", "screws", "air"]:
+	for name: String in ["meter", "scope", "KB1", "case", "screws", "air", "drive", "tv", "PSU"]:
 		var node: Node3D = scene._item_node(name)
 		var mid: Vector2 = scene._item_rect(name, Vector2(node.position.x, node.position.z)).get_center()
 		var c := Vector3(mid.x, 0.041, mid.y)
 		var hit: Dictionary = scene._hit_ray(c + Vector3(0, 0.5, 0), c - Vector3(0, 0.02, 0))
-		check(scene._item_of(hit) == name, "%s can be grabbed: %s" % [name, hit])
+		if name in scene.Workspace.FIXED:
+			check(name in [hit.get("instrument", ""), hit.get("d", "")] and scene._item_of(hit) == "",
+				"%s stays where it is: %s" % [name, hit])
+		else:
+			check(scene._item_of(hit) == name, "%s can be grabbed: %s" % [name, hit])
 	var meter: Node3D = scene.instruments.meter
 	var home: Vector3 = meter.position
 	var view: Vector3 = scene.cam_target
@@ -1363,13 +1367,19 @@ func _workspace_tests(scene: Node) -> void:
 	check(scene._hit_ray(plug + Vector3(0, 0.2, 0), plug).get("d", "") == "CN7", "the closed computer is switched at its plug")
 	scene._set_case(false, false)
 	check(is_equal_approx(scene.instruments.brush.position.z, 0.11), "and comes back")
-	# The whole way with the mouse: the TV moves, a drag on the board pans.
+	# The whole way with the mouse: the meter moves, a drag on the TV or the
+	# board pans.
 	await physics_frame
 	await physics_frame
 	scene.camera.fov = 50
+	var meter_from: Vector2 = screen.call(rest.x, 0.05, rest.z)
+	_drag(scene, meter_from, meter_from + Vector2(0, -8))
+	check(meter.position.z < rest.z - 0.02 and scene.cam_target == view, "meter dragged with the mouse: %s" % meter.position)
 	var tv_from: Vector2 = screen.call(0.0, 0.32, -0.38)
 	_drag(scene, tv_from, tv_from + Vector2(12, 0))
-	check(scene.tv_node.position.x > 0.02 and scene.cam_target == view, "TV dragged with the mouse: %s" % scene.tv_node.position)
+	check(scene.tv_node.position == scene.TV_POS and scene.cam_target.x < view.x, "a drag on the TV moves the view")
+	scene.cam_target = view
+	scene._update_camera()
 	var on_board: Vector2 = screen.call(0.0, 0.05, 0.0)
 	_drag(scene, on_board, on_board + Vector2(-12, 0))
 	check(scene.cam_target.x > view.x, "a drag on the board moves the view")
@@ -1378,6 +1388,15 @@ func _workspace_tests(scene: Node) -> void:
 		"Reset workspace")
 	again.load_from(scene.settings_path)
 	check(again.places.is_empty(), "also in the file")
+	# Settings from when the TV could be moved, with the meter in its place.
+	again.places = {"tv": Vector2(0.4, 0.3), "meter": Vector2(0.0, -0.38), "brush": Vector2(0.0, 0.11)}
+	again.save()
+	scene.workspace.load_from(scene.settings_path)
+	scene._clear_fixed_spots()
+	check(scene.tv_node.position == scene.TV_POS and meter.position == home, "the TV is home and nothing stands in it")
+	again.load_from(scene.settings_path)
+	check(again.places.keys() == ["brush"] and not again.had_fixed, "the rest is kept: %s" % again.places)
+	scene.ui.settings.workspace_reset.emit()
 	DirAccess.remove_absolute(scene.settings_path)
 
 

@@ -96,7 +96,7 @@ func _init() -> void:
 	box.add_child(HSeparator.new())
 	var table := HBoxContainer.new()
 	box.add_child(table)
-	var about := _text(table, "Drag the things on the table where you want them; the game remembers.", DIM)
+	var about := _text(table, "Drag the tools on the table where you want them; the game remembers.", DIM)
 	about.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_button(table, "Reset workspace", func() -> void: workspace_reset.emit())
 
