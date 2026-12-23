@@ -992,6 +992,22 @@ func _initialize() -> void:
 		"the black probe on U7, 1 point: " + scene.ui.reading.text)
 	tap.call(face.JACK.black)
 	check(scene.leads.black.part == "" and scene.lead_held == "", "the black lead goes back to GND")
+	# The black probe on the chassis (#132): bare metal is GND and costs nothing.
+	check(scene.leads.black.node != null, "left alone, the black probe hangs on the cartridge port's shield")
+	met = spent.call()
+	tap.call(face.JACK.black)
+	var shield: Node3D = scene.component_nodes["CN6"].get_parent()
+	var can: Vector3 = shield.global_position + Vector3(0.01, 0.2, 0)
+	var steel: Dictionary = scene._ground_under(Vector2.ZERO, scene._hit_ray(can, can - Vector3(0, 0.25, 0)))
+	check(not steel.is_empty(), "the shield of the cartridge port is grounded metal")
+	scene._clip_ground(steel.name, steel.spot)
+	check(scene.leads.black.part == "" and scene.leads.black.node != null and scene._carried == null
+		and scene.ui.black.text.contains("shield"), "the black probe is on the shield: " + scene.ui.black.text)
+	check(spent.call() == met, "GND here or there is the same reading, free")
+	check(scene._ground_under(Vector2.ZERO, {"d": "U7", "pad": ""}).is_empty(), "a chip's plastic is no ground")
+	check(scene.board_model.ground_spots.size() > 8, "screw holes and vias of the ground plane: %d" % scene.board_model.ground_spots.size())
+	tap.call(face.JACK.black)
+	check(scene.leads.black.ground.is_empty() and scene.lead_held == "", "the lead again: back to its usual place")
 	met = spent.call()
 	scene.ui.power.button_pressed = true
 	met = spent.call()

@@ -321,6 +321,7 @@ func _build_board() -> void:
 			if d == "KB1":
 				keyboard_home = place.transform
 			place.add_child(mi)
+			mi.set_meta("pick", conn.get("pick", AABB()))
 			if conn.has("clips"):
 				place.add_child(conn.clips)
 		elif cap.is_empty():
@@ -1600,6 +1601,8 @@ func _black_name() -> String:
 
 func _show_black() -> void:
 	ui.black.text = "Black probe: " + _black_name()
+	if leads.black.part == "" and not leads.black.ground.is_empty():
+		ui.black.text += ", " + leads.black.ground.name
 
 
 func _set_black_here() -> void:
@@ -1612,9 +1615,11 @@ func _set_black_here() -> void:
 		return
 	_put_lead("black", selected, pin)
 	_meter_take()
+	ui.reading.text = "The black probe is on %s." % _black_name()
 
 
 func _set_black_gnd() -> void:
+	leads.black.ground = {}
 	_put_lead("black", "")
 	_meter_take()
 
@@ -2736,7 +2741,7 @@ func _pin_menu(pos: Vector2, d: String, pin: int) -> void:
 	if leads.black.part == d and leads.black.pin == pin:
 		items.append(RadialMenu.item("Black to GND", -1, "Put the black probe back on GND.", _set_black_gnd))
 	else:
-		items.append(RadialMenu.item("Black probe", -1, "Put the meter's black probe here instead of GND.", _set_black_here))
+		items.append(RadialMenu.item("Black probe", -1, "Leave the meter's black probe here instead of on GND.", _set_black_here))
 	items.append(RadialMenu.item("Whole %s" % d, -1, "Actions on the part.", _part_menu.bind(pos, d)))
 	_show_menu(pos, "%s pin %s\n%s" % [d, _pin_label(d, pin), _pin_name(d, pin)], items)
 
@@ -2819,9 +2824,17 @@ func _click(pos: Vector2, double: bool) -> void:
 	var d := _pick_hit(hit)
 	if d == "" and selected == "KB1":
 		_select("")  # a click beside the keyboard stops typing on it
-	if hit.get("pad", "") != "":
+	var ground := _ground_under(pos, hit) if lead_held == "black" else {}
+	if not ground.is_empty():
+		_clip_ground(ground.name, ground.spot)
+	elif hit.get("pad", "") != "":
 		_pin_clicked(hit)
-	if double and d != "" and d != hand_part:
+	elif lead_held != "":
+		hit = _pin_near(pos)
+		if not hit.is_empty():
+			_pick_hit(hit)
+			_pin_clicked(hit)
+	if double and lead_held == "" and d != "" and d != hand_part:
 		focus_on(d)
 
 
@@ -3116,6 +3129,7 @@ func _unhook_all() -> void:
 	for ch in scope_ch:
 		if ch.part != "":
 			_unhook_part(ch.part)
+	leads.black.ground = {}
 	for lead in leads:
 		_put_lead(lead, "")
 	_meter_paid = []
@@ -3292,11 +3306,19 @@ var lead_held := ""  # key of `leads` that the next click on a pin moves
 var meter_mode := "off"
 var _meter_paid := []  # the _meter_state() of the last charged reading
 var _meter_t := 0.0
+const PIN_REACH := 9.0  # canvas units a click with a probe may miss a pin by
+## Parts whose body is bare grounded steel: the black probe clips onto them.
+const GROUND_METAL := {
+	"CN6": "the shield of the cartridge port",
+	"M1": "the can of the RF modulator",
+	"CN4": "the shield of the serial port",
+	"CN5": "the shield of the A/V port",
+}
 var _carried: Node3D  # the probe at the mouse until it touches a pin
 
 
 static func _new_lead() -> Dictionary:
-	return {"part": "", "pin": 0, "spot": Vector3.ZERO, "node": null, "level": ""}
+	return {"part": "", "pin": 0, "spot": Vector3.ZERO, "node": null, "level": "", "ground": {}}
 
 
 func _build_instruments() -> void:
@@ -3587,12 +3609,89 @@ func _place_leads() -> void:
 			l.node.queue_free()
 			l.node = null
 		var shown: bool = lead_held == "logic" if lead == "logic" else ui.has("meter_panel") and ui.meter_panel.visible
-		if not shown or l.part == "":
+		if lead == "black" and l.part == "":
+			if shown and _carried == null:
+				_draw_ground_clip()
+			continue
+		# The black probe left on a pin counts for the readings from the menus too.
+		if not (shown or lead == "black") or l.part == "":
 			continue
 		var tip := _tip_at(l.part, l.spot, 0.2 if lead == "red" else -0.2)
 		l.node = _lead_model(lead)
 		l.node.transform = Transform3D(Basis(Quaternion(Vector3.UP, tip.lean)), tip.spot)
 		add_child(l.node)
+
+
+## The black probe on the chassis: where the player clipped it, else on the
+## shield of the cartridge port, its usual place.
+func _draw_ground_clip() -> void:
+	var g: Dictionary = leads.black.ground
+	if g.is_empty():
+		if not component_nodes.has("CN6") or board_flipped:
+			return
+		var box: AABB = component_nodes.CN6.get_meta("pick")
+		g = {"flipped": false, "spot": component_nodes.CN6.get_parent().position
+			+ Vector3(box.position.x + 0.004, box.end.y, box.end.z - 0.004)}
+	if case_closed or g.flipped != board_flipped:
+		return
+	var l: Dictionary = leads.black
+	l.node = _lead_model("black")
+	l.node.transform = Transform3D(Basis(Quaternion(Vector3.UP, Vector3(-0.4, 1, -0.2).normalized())),
+		board_root.global_transform * g.spot)
+	add_child(l.node)
+
+
+## Clip the black probe to bare grounded metal; spot = world.
+func _clip_ground(name: String, spot: Vector3) -> void:
+	leads.black.ground = {"name": name, "spot": board_root.global_transform.affine_inverse() * spot, "flipped": board_flipped}
+	if _carried != null:
+		_carried.queue_free()
+		_carried = null
+	_put_lead("black", "")
+	_meter_take()
+	_say("The black probe is on GND, %s." % name)
+
+
+## Bare grounded metal under the mouse, {name, spot} or {}: the steel of the
+## modulator and the ports, the pads at the screw holes, the vias of GND.
+func _ground_under(pos: Vector2, hit: Dictionary) -> Dictionary:
+	var d: String = hit.get("d", "")
+	if d != "":
+		if GROUND_METAL.has(d) and hit.pad == "" and not board_flipped:
+			return {"name": GROUND_METAL[d], "spot": hit.pos}
+		return {}
+	var at: Variant = _board_hit(pos)
+	if at == null or hit.has("instrument"):
+		return {}
+	var mm := _board_mm(board_root.global_transform.affine_inverse() * at)
+	for g in board_model.ground_spots:
+		if mm.distance_to(Vector2(g[0], g[1])) <= g[2]:
+			return {"name": g[3], "spot": at}
+	return {}
+
+
+## The pin closest to a click that missed, within a finger's width on the
+## screen: like a hit on it, or {}.
+func _pin_near(pos: Vector2) -> Dictionary:
+	var best := {}
+	var least := PIN_REACH
+	var half: Vector2 = bench.board_size_mm() * 0.5
+	for d in board_model.footprints:
+		if not component_data.has(d):
+			continue
+		for p in board_model.footprints[d].pads:
+			var pin := BoardModel.pin_for(component_data[d], p.n)
+			if pin < 0:
+				continue
+			var at: Vector3 = board_root.global_transform * Vector3((p.x - half.x) * MM,
+				BOARD_TOP + (0.0 if board_flipped else BoardModel.THICK), (p.y - half.y) * MM)
+			if camera.is_position_behind(at):
+				continue
+			var off := camera.unproject_position(at).distance_to(pos)
+			if off < least:
+				least = off
+				best = {"d": d, "pin": pin, "pad": p.n, "table": false, "pos": at}
+	return best
 
 
 ## A click on a leg, pad or joint with a probe in hand.
@@ -3682,8 +3781,8 @@ func _show_meter() -> void:
 		elif lead_held in ["red", "black"]:
 			hint = "Click a pin to move the %s probe." % lead_held
 	if lead_held == "black" and leads.black.part == "":
-		hint = "Click a pin for the black probe. The lead again: back to GND."
-	var where := {"red": "", "black": _black_name()}
+		hint = "Click a pin, or bare metal for GND: the cartridge port's shield, the modulator, a screw hole."
+	var where := {"red": "", "black": "on GND" if leads.black.part == "" and not leads.black.ground.is_empty() else _black_name()}
 	if red != "":
 		where.red = "%s pin %s" % [red, _pin_label(red, leads.red.pin)]
 	ui.meter_hint.text = hint
