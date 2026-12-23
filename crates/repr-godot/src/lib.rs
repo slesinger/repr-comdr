@@ -1,6 +1,7 @@
 //! GDExtension entry point. Keeps Godot types at the edge: all logic lives in
 //! `c64-hw`, this crate only converts to/from Variants.
 
+use c64_hw::alternatives;
 use c64_hw::case::{self, Case};
 use c64_hw::d64::Disk;
 use c64_hw::disk_tools;
@@ -1175,6 +1176,66 @@ impl RepairBench {
                     (false, false) => format!("Refit {d}"),
                 };
                 self.charge(what, u32::try_from(cost).unwrap_or(0));
+                GString::new()
+            }
+            Err(e) => GString::from(e.as_str()),
+        }
+    }
+
+    /// The other parts that go into this place (#134): id, name, about and
+    /// cost of each, and "original" once one of them is in.
+    #[func]
+    fn alternatives(&self, designator: GString) -> Array<VarDictionary> {
+        let mut out = Array::new();
+        let d = designator.to_string();
+        let Some((s, c)) = self
+            .sim
+            .as_ref()
+            .and_then(|s| Some((s, s.board().component(&d)?)))
+        else {
+            return out;
+        };
+        let cost = effort::alternative_cost(c, s.is_removed(&d), s.is_socketed(&d));
+        let now = s.alternative(&d);
+        let mut add = |id: &str, name: &str, about: &str| {
+            let mut e = VarDictionary::new();
+            e.set("id", id);
+            e.set("name", name);
+            e.set("about", about);
+            e.set("cost", i64::from(cost));
+            out.push(&e);
+        };
+        for a in alternatives::for_part(&d).filter(|a| Some(*a) != now) {
+            add(a.id, a.name, a.about);
+        }
+        if now.is_some() {
+            add(alternatives::ORIGINAL, "Original part", c.part.as_str());
+        }
+        out
+    }
+
+    /// Name of the alternative part in this place, "" = the original.
+    #[func]
+    fn alternative(&self, designator: GString) -> GString {
+        let s = self.sim.as_ref();
+        let a = s.and_then(|s| s.alternative(&designator.to_string()));
+        GString::from(a.map_or("", |a| a.name))
+    }
+
+    /// Fit one of `alternatives`. "" or the reason.
+    #[func]
+    fn fit_alternative(&mut self, designator: GString, id: GString) -> GString {
+        let (d, id) = (designator.to_string(), id.to_string());
+        let Some(s) = self.sim.as_mut() else {
+            return GString::from("no case loaded");
+        };
+        let cost = s.board().component(&d).map_or(0, |c| {
+            effort::alternative_cost(c, s.is_removed(&d), s.is_socketed(&d))
+        });
+        match s.fit_alternative(&d, &id) {
+            Ok(()) => {
+                let name = alternatives::by_id(&id).map_or("original part", |a| a.name);
+                self.charge(format!("Fit {name} as {d}"), cost);
                 GString::new()
             }
             Err(e) => GString::from(e.as_str()),

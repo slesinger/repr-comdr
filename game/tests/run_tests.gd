@@ -436,6 +436,8 @@ func _initialize() -> void:
 		if job.get("id", "") == f.get_slice(":", 0):
 			scene._select(f.get_slice(":", 1))
 			scene._on_replace()
+	if job.get("id", "") == "063_tape_wont_turn":
+		scene.bench.clean_contacts("CN3")
 	scene._on_evaluate()
 	check(not scene.job_hidden and scene.ui.title.text == job.get("title", ""),
 		"fixed random job reveals the case: " + scene.ui.title.text)
@@ -1251,6 +1253,7 @@ func _initialize() -> void:
 
 	await _workspace_tests(scene)
 	await _modulator_tests(scene)
+	await _alternative_tests(scene)
 	await _progress_tests(scene)
 
 	print("%d failure(s)" % failures)
@@ -1774,3 +1777,45 @@ func _modulator_tests(scene: Node) -> void:
 	check(scene.bench.screen() == "no_signal" and scene.bench.audio() == "ok"
 		and scene.tv_screen.material_override.albedo_texture == null, "snow on the TV, but it plays")
 	scene.ui.power.button_pressed = false
+
+
+## #134: modern parts in the places of the old ones.
+func _alternative_tests(scene: Node) -> void:
+	scene._load_case("066_snow_with_music")
+	var labels := func() -> Array: return scene.ui.menu.items.map(func(i: Dictionary) -> String: return i.label)
+	var at := Vector2(400, 300)
+	scene._select("U7")
+	scene._part_menu(at, "U7")
+	scene.ui.menu.choose(labels.call().find("Something else"))
+	await process_frame
+	check(labels.call() == ["VIC-II Kawari"], "what goes in U7: %s" % [labels.call()])
+	var cost: int = scene.ui.menu.items[0].cost
+	var e0: int = scene.bench.effort().spent
+	scene.ui.menu.choose(0)
+	check(scene.bench.alternative("U7") == "VIC-II Kawari" and scene.bench.effort().spent == e0 + cost and cost > 10,
+		"fitted for %d points" % cost)
+	check(scene.c_part("U7") == "VIC-II Kawari"
+		and scene.component_nodes["U7"].material_override.albedo_color == scene.ALTERNATIVE_COLORS.U7, "it looks different")
+	scene.ui.power.button_pressed = true
+	scene.bench.boot()
+	scene._refresh()
+	check(scene.bench.screen() == "ready", "HDMI goes past the dead modulator: " + scene.bench.screen())
+	scene.ui.power.button_pressed = false
+	scene._on_alternative("M1", scene.bench.alternatives("M1")[0])
+	await physics_frame
+	await physics_frame
+	var m1: Node3D = scene.component_nodes["M1"]
+	check(not m1.visible and m1.get_parent().get_node("AvBoard").visible, "a small board instead of the can")
+	scene._part_menu(at, "M1")
+	check(labels.call().find("Take the lid off") < 0, "no lid any more")
+	scene.ui.menu.close()
+	for a in scene.bench.alternatives("M1"):
+		if a.id == "original":
+			scene._on_alternative("M1", a)
+	check(m1.visible and scene.bench.alternative("M1") == "", "the can is back")
+	scene._on_alternative("U9", scene.bench.alternatives("U9")[0])
+	scene._select("U9")
+	scene._on_remove()
+	check(scene.table_parts.has("U9"), "the new SID lies on the table")
+	scene._on_install(true)
+	check(scene.bench.alternative("U9") == "", "a good SID is an original one")

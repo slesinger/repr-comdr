@@ -92,10 +92,11 @@ impl Case {
 /// Judge the machine as the customer would after a test power-up.
 pub fn evaluate(sim: &Simulation) -> CaseOutcome {
     let mut probe = Simulation::new(sim.board().clone(), sim.faults().to_vec());
+    probe.keep_alternatives_of(sim);
     probe.set_power(true);
     probe.settle();
     let sym = probe.symptoms();
-    match (sym == Symptoms::HEALTHY, probe.faults().is_empty()) {
+    match (sym == Symptoms::HEALTHY, probe.faults_that_matter() == 0) {
         (true, true) => CaseOutcome::Fixed,
         // Looks fine to the customer, but a fault is still lurking.
         (true, false) => CaseOutcome::PartiallyFixed,

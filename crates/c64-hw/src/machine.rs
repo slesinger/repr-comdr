@@ -156,6 +156,7 @@ pub struct Wiring {
     pub harness: bool,
     /// The SID's filter capacitors (CAP1A/B, CAP2A/B) as the chip sees them.
     pub sid_filter: [crate::sid::FilterCap; 2],
+    pub sid_model: crate::sid::Model,
     /// The open collector drivers between CIA 2 and the serial bus work
     /// (U22 on 250469); without them the C64 cannot pull any line low.
     pub serial: bool,
@@ -181,6 +182,7 @@ impl Wiring {
             cia_port_stuck: [(0, 0); 2],
             harness: false,
             sid_filter: [crate::sid::FilterCap::NOMINAL; 2],
+            sid_model: crate::sid::Model::default(),
             serial: true,
         }
     }
@@ -685,7 +687,7 @@ impl C64Bus {
         let ram = (0..0x10000)
             .map(|a| if a & 0x40 == 0 { 0x00 } else { 0xFF })
             .collect();
-        let sound = SidSound::new(wiring.sid_filter);
+        let sound = SidSound::new(wiring.sid_filter, wiring.sid_model);
         C64Bus {
             wiring,
             fw,
@@ -1259,8 +1261,9 @@ struct SidSound {
 }
 
 impl SidSound {
-    fn new(caps: [crate::sid::FilterCap; 2]) -> Self {
+    fn new(caps: [crate::sid::FilterCap; 2], model: crate::sid::Model) -> Self {
         let mut synth = Sid::new();
+        synth.set_model(model);
         synth.set_filter_caps(caps);
         SidSound {
             synth,

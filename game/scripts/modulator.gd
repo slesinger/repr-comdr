@@ -51,6 +51,23 @@ static func tray(sz: Vector2, inner: Array, center: Vector2, mm: float) -> MeshI
 	return body
 
 
+## The small A/V board that goes in instead of the can (#134).
+static func av_board(sz: Vector2, mm: float) -> MeshInstance3D:
+	var body := Connectors._block(Vector3(sz.x - 6.0, 1.2, 14.0), Vector3(0, 3.0, sz.y / 2.0 - 8.0),
+		Color(0.25, 0.05, 0.35), mm)
+	var z := sz.y / 2.0 - 8.0
+	for x in [-15.0, -11.0, 11.0]:
+		Connectors._part(body, Connectors._box(Vector3(3.0, 1.2, 2.6)), Vector3(x, 4.2, z), Connectors.BLACK, mm)
+	for i in 7:
+		Connectors._part(body, Connectors._box(Vector3(1.6, 0.6, 0.8)), Vector3(-6.0 + 2.2 * i, 3.9, z - 3.0),
+			Connectors.PIN, mm, true)
+	# The trimmer for the sharpness.
+	Connectors._part(body, Connectors._disc(2.2, 1.6), Vector3(17.0, 4.3, z), Color(0.1, 0.45, 0.2), mm)
+	for x in [-19.0, -17.0, 17.0, 19.0]:
+		Connectors._part(body, Connectors._box(Vector3(0.6, 3.0, 0.6)), Vector3(x, 1.5, z + 5.0), Connectors.PIN, mm, true)
+	return body
+
+
 ## Where a click hits the open can: the RF shield at the rear.
 static func tray_pick(sz: Vector2, mm: float) -> AABB:
 	return AABB(Vector3(-sz.x / 2.0, 0, -sz.y / 2.0) * mm, Vector3(sz.x, 13.0, RF_DEPTH) * mm)

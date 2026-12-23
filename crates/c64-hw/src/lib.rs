@@ -15,9 +15,11 @@
 //! - [`effort`]: effort points the player spends, budget and rating.
 //! - [`hints`]: advice for a stuck player, following the work done so far.
 //! - [`save`]: an unfinished job as text, to carry on another day.
+//! - [`alternatives`]: modern parts to fit for fun.
 //! - [`drive`], [`d64`]: a disk drive on the serial bus and its disks.
 //! - [`docs`]: links to datasheets and schematics for each part.
 
+pub mod alternatives;
 pub mod asm;
 pub mod board;
 pub mod cartridge;

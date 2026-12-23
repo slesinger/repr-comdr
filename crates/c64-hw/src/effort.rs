@@ -134,6 +134,16 @@ pub fn install_cost(c: &ComponentDef, socketed: bool, fit_socket: bool) -> u32 {
     }
 }
 
+/// Fit an alternative part: what is there comes out, the other one goes in.
+/// The can of the modulator has eight legs and four thick lugs.
+pub fn alternative_cost(c: &ComponentDef, removed: bool, socketed: bool) -> u32 {
+    if c.kind == ComponentKind::Connector {
+        return chip_cost(12);
+    }
+    let out = if removed { 0 } else { remove_cost(c, socketed) };
+    out + install_cost(c, socketed, false)
+}
+
 /// Default budget for a case: twice the ideal path, so it is never tight.
 pub fn default_budget(case: &Case) -> u32 {
     let Some(board) = crate::builtin::board(&case.board) else {

@@ -324,6 +324,17 @@ servisního schématu 251696, stejné stupně mají i modulátory MD6; rozmíst�
 dílů v plechovce je vymyšlené a RF část se nesimuluje. Kvůli předpětí Q1
 (R2 + R3) má +5 V proti GND 8,9 kΩ.
 
+**Náhradní součástky (#134, `alternatives.rs`, `sim/alternatives.rs`):** menu
+U9, U7, U4 a M1 má položku „Something else“: ARMSID (filtruje sám, C70/C71
+nevadí), SwinSID Nano (hraje, ale registry nejdou číst), MOS 6581 na adaptéru
+(tmavší filtr, hlasité samply; hrubý odhad), VIC-II Kawari (TV na HDMI, mimo
+modulátor, vlastní barvy), EPROM s nočním KERNALem (náš v jiných barvách,
+u hráčova originálu se změní tři bajty jen v paměti) a A/V deska místo celé
+plechovky modulátoru. Závada, kterou náhrada obejde, se při vrácení
+zákazníkovi nepočítá (`faults_that_matter`). Skutečný Kawari je určený pro
+starší desky; ve hře pasuje i do 250469. Popisy jsou vlastní, zdroj faktů má
+každá položka u sebe.
+
 **Reset po zapnutí (#141):** `/RES` drží C43 přes RP3 (`reset_cycles`, asi
 0,3 s po zapnutí), teprve pak se rozeběhne CPU; PHI2 běží už během resetu.
 Osciloskop si jednorázový průběh od zapnutí pamatuje: časová základna

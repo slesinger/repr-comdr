@@ -491,7 +491,14 @@ func _show_lid() -> void:
 		place.add_child(tray)
 	if place.has_node("Tray"):
 		place.get_node("Tray").visible = open
-	component_nodes.M1.visible = not open
+	var board: bool = bench.alternative("M1") != ""
+	if board and not place.has_node("AvBoard"):
+		var av := Modulator.av_board(sz, MM)
+		av.name = "AvBoard"
+		place.add_child(av)
+	if place.has_node("AvBoard"):
+		place.get_node("AvBoard").visible = board
+	component_nodes.M1.visible = not open and not board
 	for body in board_root.find_children("*", "StaticBody3D", true, false):
 		var d: String = body.get_meta("designator", "")
 		if not component_data.has(d):
@@ -500,7 +507,11 @@ func _show_lid() -> void:
 			body.collision_layer = 0 if _covered(d) else 1
 			component_nodes[d].get_parent().visible = open
 		elif d == "M1" and not body.has_meta("pin"):
-			var pick: AABB = Modulator.tray_pick(sz, MM) if open else component_nodes.M1.get_meta("pick")
+			var pick: AABB = component_nodes.M1.get_meta("pick")
+			if board:
+				pick = AABB(Vector3(-sz.x / 2.0 + 3.0, 0, sz.y / 2.0 - 15.0) * MM, Vector3(sz.x - 6.0, 5.0, 14.0) * MM)
+			elif open:
+				pick = Modulator.tray_pick(sz, MM)
 			body.get_child(0).shape.size = pick.size
 			body.position = pick.get_center()
 
@@ -580,6 +591,48 @@ func _on_flip(on: bool) -> void:
 	_place_power_cable()
 
 
+## #134: a chip's place with a modern part in it is a small coloured board.
+const ALTERNATIVE_COLORS := {"U9": Color(0.03, 0.22, 0.42), "U7": Color(0.05, 0.3, 0.12), "U4": Color(0.32, 0.04, 0.06)}
+
+
+func _show_alternative(d: String) -> void:
+	if not ALTERNATIVE_COLORS.has(d):
+		return
+	var other: bool = bench.alternative(d) != ""
+	var m: StandardMaterial3D = component_nodes[d].material_override
+	if not m.has_meta("chip_color"):
+		m.set_meta("chip_color", m.get_meta("base_color", m.albedo_color))
+	m.albedo_color = ALTERNATIVE_COLORS[d] if other else m.get_meta("chip_color")
+	m.set_meta("base_color", m.albedo_color)
+	if photo_nodes.has(d):
+		photo_nodes[d].visible = not other and not thermal_on
+
+
+func _alternatives_menu(pos: Vector2, d: String) -> void:
+	var items: Array[Dictionary] = []
+	for a in bench.alternatives(d):
+		items.append(RadialMenu.item(a.name, a.cost, a.about, _on_alternative.bind(d, a),
+			"Switch the power off first." if bench.is_powered() else ""))
+	_show_menu(pos, d + ": something else instead", items)
+
+
+func _on_alternative(d: String, a: Dictionary) -> void:
+	var err: String = bench.fit_alternative(d, a.id)
+	if err != "":
+		ui.log.text = err
+		return
+	ui.log.text = "%s is in the place of %s. %s" % [a.name, d, a.about]
+	if d == "M1":
+		for part in component_data:
+			if component_data[part].inside != "":
+				_unhook_part(part)
+				_show_place(part)
+	_select(d)
+	_after_part_change(d)
+	if d == "M1":
+		_show_lid()
+
+
 ## Show the part, its empty holes, or its socket, as the bench says.
 func _show_place(d: String) -> void:
 	if not component_nodes.has(d):
@@ -588,6 +641,7 @@ func _show_place(d: String) -> void:
 	var sock: bool = bench.is_socketed(d)
 	var off: bool = component_data[d].get("off_board", false)
 	component_nodes[d].visible = not out or off  # an unplugged brick stays there
+	_show_alternative(d)
 	_sync_table(d)
 	footprint_nodes[d].socket.visible = sock and not off
 	footprint_nodes[d].leads.visible = not out or d == "F1"  # the clips stay soldered in
@@ -1127,7 +1181,10 @@ func _part_model(parent: Node3D, d: String) -> Dictionary:
 	var sz: Vector2 = c.size_mm
 	var span := maxf(sz.x, sz.y) * MM
 	if c.get("leads", 0) > 0:
-		var chip := _build_dip_model(parent, c, _hand_top(c, span, minf(sz.x, sz.y) * MM))
+		var other: bool = bench.alternative(d) != ""
+		var chip := _build_dip_model(parent, c, null if other else _hand_top(c, span, minf(sz.x, sz.y) * MM))
+		if other and ALTERNATIVE_COLORS.has(d):
+			chip.material_override.albedo_color = ALTERNATIVE_COLORS[d]
 		return {"body": chip, "span": span, "rest": DIP_REST}
 	if c.inside != "":
 		var small := Modulator.part(c, MM)
@@ -1482,6 +1539,9 @@ func _check_hand() -> void:
 func c_part(d: String) -> String:
 	if not component_data.has(d):
 		return d
+	var other: String = bench.alternative(d)
+	if other != "":
+		return other
 	return String(component_data[d].part).get_slice("(", 0).strip_edges()
 
 
@@ -2854,7 +2914,10 @@ func _part_menu(pos: Vector2, d: String) -> void:
 		if bench.is_socketed(d) or component_data[d].get("connector", false):
 			items.append(RadialMenu.item("Contact cleaner", costs.get("clean_contacts", 2),
 				"Spray the contacts and work it in: takes oxide off.", _on_clean_contacts.bind(d), live))
-	if d == "M1":
+	if not bench.alternatives(d).is_empty():
+		items.append(RadialMenu.item("Something else", -1, "Modern and odd parts that go in here, just for fun.",
+			func() -> void: _alternatives_menu.call_deferred(pos, d)))
+	if d == "M1" and bench.alternative("M1") == "":
 		var open: bool = bench.lid_off()
 		items.push_front(RadialMenu.item("Put the lid on" if open else "Take the lid off",
 			-1 if open else costs.get("lid", 2), "The amplifier for the TV signal is in the can.",
@@ -3866,7 +3929,7 @@ func _clip_ground(name: String, spot: Vector3) -> void:
 func _ground_under(pos: Vector2, hit: Dictionary) -> Dictionary:
 	var d: String = hit.get("d", "")
 	if d != "":
-		if GROUND_METAL.has(d) and hit.pad == "" and not board_flipped:
+		if GROUND_METAL.has(d) and hit.pad == "" and not board_flipped and bench.alternative(d) == "":
 			return {"name": GROUND_METAL[d], "spot": hit.pos}
 		return {}
 	var at: Variant = _board_hit(pos)

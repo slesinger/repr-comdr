@@ -28,6 +28,7 @@ use crate::machine::{Cartridge, ChipLink, Frame, Machine, Wiring};
 use crate::network::{self, Element, Junction, Network};
 use crate::sid::FilterCap;
 
+mod alternatives;
 mod inspect;
 mod load;
 mod modulator;
@@ -254,6 +255,9 @@ pub struct Simulation {
     drive: Option<Drive>,
     /// The lid of the RF modulator is off.
     lid_off: bool,
+    /// Places with another part than the original: designator to the id in
+    /// [`crate::alternatives`].
+    alternatives: BTreeMap<String, String>,
 }
 
 /// The lasting part of a [`Simulation`]: what a night on the bench keeps.
@@ -265,6 +269,9 @@ pub struct BenchState {
     pub peak_temps: BTreeMap<String, f32>,
     pub harness: bool,
     pub lid_off: bool,
+    /// Alternative parts, by designator.
+    #[serde(default)]
+    pub alternatives: BTreeMap<String, String>,
 }
 
 /// How a part goes back into the board.
@@ -304,6 +311,7 @@ impl Simulation {
             verdict: None,
             drive: None,
             lid_off: false,
+            alternatives: BTreeMap::new(),
         }
     }
 
@@ -322,6 +330,7 @@ impl Simulation {
             peak_temps: self.peak_temps.clone().into_iter().collect(),
             harness: self.harness,
             lid_off: self.lid_off,
+            alternatives: self.alternatives.clone(),
         }
     }
 
@@ -331,6 +340,10 @@ impl Simulation {
         let known = |d: &String| self.board.component(d).is_some();
         let fits = state.removed.iter().all(known)
             && state.socketed.iter().all(known)
+            && state
+                .alternatives
+                .iter()
+                .all(|(d, id)| crate::alternatives::for_part(d).any(|a| a.id == id))
             && state.faults.iter().all(|f| {
                 self.board.component(f.component()).is_some()
                     && !matches!(f, Fault::DeadKey { column, row, .. } if *column > 7 || *row > 7)
@@ -344,6 +357,7 @@ impl Simulation {
         self.peak_temps = state.peak_temps.into_iter().collect();
         self.harness = state.harness;
         self.lid_off = state.lid_off;
+        self.alternatives = state.alternatives;
         Some(self)
     }
 
@@ -385,7 +399,8 @@ impl Simulation {
         if self.machine.is_some() || !self.cpu_running() {
             return;
         }
-        let boot = |w| Machine::with_firmware(w, self.cartridge.clone(), self.firmware.clone());
+        let firmware = self.fitted_firmware();
+        let boot = |w| Machine::with_firmware(w, self.cartridge.clone(), firmware.clone());
         let (machine, reference) = (boot(self.wiring()), boot(self.healthy_wiring()));
         let machine = self.machine.insert(machine);
         self.reference = Some(reference);
@@ -829,6 +844,7 @@ impl Simulation {
             && !self.serial_socket_cut();
         w.harness = self.harness;
         w.sid_filter = self.sid_filter_caps();
+        w.sid_model = self.sid_model();
         w
     }
 
@@ -850,6 +866,9 @@ impl Simulation {
     /// Boards without them modelled get the nominal value.
     pub fn sid_filter_caps(&self) -> [FilterCap; 2] {
         let mut out = [FilterCap::NOMINAL; 2];
+        if self.sid_filters_itself() {
+            return out;
+        }
         let Some(sid) = self.board.components_of(ComponentKind::Sid).next() else {
             return out;
         };
@@ -913,6 +932,9 @@ impl Simulation {
     /// their rated value and no leakage below 1 MOhm (which at 22 nF would
     /// already bend the lowest cutoffs).
     fn sid_filter_ok(&self) -> bool {
+        if self.sid_filters_itself() {
+            return true;
+        }
         let Some(sid) = self.board.components_of(ComponentKind::Sid).next() else {
             return true;
         };
@@ -1005,6 +1027,7 @@ impl Simulation {
         self.faults
             .retain(|f| f.component() != designator || f.in_board());
         self.removed.remove(designator);
+        self.alternatives.remove(designator);
         self.events
             .push(format!("{designator} replaced with a known good part"));
         Ok(())
@@ -1073,6 +1096,7 @@ impl Simulation {
             });
         }
         if how.new_part {
+            self.alternatives.remove(designator);
             self.faults
                 .retain(|f| f.component() != designator || f.in_board());
             self.events

@@ -52,13 +52,16 @@ impl Simulation {
         if self.powered {
             return Err("switch the machine off before opening the modulator".into());
         }
+        if self.alternative("M1").is_some() {
+            return Err("there is no can any more".into());
+        }
         self.lid_off = off;
         Ok(())
     }
 
     /// The part sits in a closed can: no hand or probe gets there.
     pub(super) fn covered(&self, designator: &str) -> bool {
-        !self.lid_off
+        (!self.lid_off || self.alternative("M1").is_some())
             && self
                 .board
                 .component(designator)
@@ -166,6 +169,9 @@ impl Simulation {
 
     /// The composite signal reaches the TV: with a picture, and in colour.
     pub(super) fn tv_gets(&self) -> (bool, bool) {
+        if self.on_hdmi() {
+            return (true, true);
+        }
         let v = self.video_path();
         (v.picture, v.colour)
     }
@@ -202,6 +208,9 @@ impl Simulation {
         let (picture, colour) = self.tv_gets();
         if !picture {
             return None;
+        }
+        if self.on_hdmi() {
+            Self::hdmi_colours(&mut f);
         }
         if !colour {
             for p in f.rgba.chunks_exact_mut(4) {

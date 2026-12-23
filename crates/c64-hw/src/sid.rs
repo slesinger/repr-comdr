@@ -16,8 +16,8 @@
 //!
 //! Approximated: combined waveforms (a model of bits pulling each other low,
 //! not sampled from a chip), the resonance curve, leakage times. Not
-//! modelled: filter distortion, EXT IN, and the 6581 with its other filter
-//! curve and strong DC offset (this board has the 8580).
+//! modelled: filter distortion and EXT IN. The 6581, which the player can
+//! fit instead ([`Model`]), is only a rough estimate.
 
 mod envelope;
 mod filter;
@@ -39,6 +39,7 @@ pub const NOMINAL_FILTER_PF: u32 = 22_000;
 /// full level. It makes samples played through `$D418` audible: loud on the
 /// 6581, faint on the 8580, where the offset is nearly gone (estimate).
 const VOLUME_DC: f32 = 0.1;
+const VOLUME_DC_6581: f32 = 1.0;
 
 /// Cycles the chip's internal data bus remembers the last byte (estimate,
 /// roughly half a second on the 8580).
@@ -67,6 +68,18 @@ impl FilterCap {
     };
 }
 
+/// Which SID it is.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Model {
+    #[default]
+    Mos8580,
+    /// The old one: a darker, curved filter and a strong DC offset, which
+    /// makes `$D418` samples loud. Rough estimates, no measured chip.
+    Mos6581,
+    /// Simple replacements that never drive the data bus.
+    WriteOnly,
+}
+
 /// SID sound generator. Feed it register writes, clock it, read the level.
 #[derive(Clone, Debug)]
 pub struct Sid {
@@ -79,6 +92,7 @@ pub struct Sid {
     /// Last byte on the chip's internal data bus and how long it stays.
     bus: u8,
     bus_hold: u32,
+    model: Model,
 }
 
 impl Default for Sid {
@@ -97,12 +111,18 @@ impl Sid {
             level: 0.0,
             bus: 0,
             bus_hold: 0,
+            model: Model::default(),
         }
     }
 
     /// The capacitors on CAP1A/CAP1B and CAP2A/CAP2B.
     pub fn set_filter_caps(&mut self, caps: [FilterCap; 2]) {
         self.filter.set_caps(caps);
+    }
+
+    pub fn set_model(&mut self, model: Model) {
+        self.model = model;
+        self.filter.set_old_curve(model == Model::Mos6581);
     }
 
     /// A CPU write to SID register `reg` (0-31).
@@ -138,6 +158,9 @@ impl Sid {
     /// drive the bus. The others are write-only: they return what the chip's
     /// internal bus still remembers, the last byte written or read, then 0.
     pub fn read(&mut self, reg: u8) -> u8 {
+        if self.model == Model::WriteOnly {
+            return 0;
+        }
         let val = match reg & 0x1F {
             // POTX/POTY: no paddles on the control ports, the pots read as
             // infinite resistance.
@@ -187,7 +210,12 @@ impl Sid {
                 direct += out;
             }
         }
-        let mix = direct + self.filter.clock(filtered, mode_vol) + VOLUME_DC;
+        let dc = if self.model == Model::Mos6581 {
+            VOLUME_DC_6581
+        } else {
+            VOLUME_DC
+        };
+        let mix = direct + self.filter.clock(filtered, mode_vol) + dc;
         self.level = mix / 3.0 * f32::from(mode_vol & 0x0F) / 15.0;
         self.level
     }
