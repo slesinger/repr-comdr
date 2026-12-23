@@ -1,0 +1,27 @@
+id = "023_dead_brick"
+board = "250469"
+title = "The brick went quiet"
+customer = "It was on all night. In the morning the light was off and the black box on the floor was stone cold. It used to be warm and hum a little."
+difficulty = 1
+# The external power supply delivers nothing.
+faults = [ { kind = "dead", component = "PSU" } ]
+background = """
+The power supply is the part of a C64 that fails most predictably: it is
+potted in epoxy, runs hot and ages. Here it is simply dead, with neither 5 V
+nor 9 V AC at the power socket. Nothing is wrong on the board. The flowcharts
+all begin with the same question: is the power light on, and is the 5 V there?
+"""
+sources = [
+  "https://ist.uwaterloo.ca/~schepers/MJK/blackscreen.html (first checks: power light, 5 V from the power supply)",
+  "https://www.classic-computing.de/?p=794 (no 5 V, no picture, no power light: power supply)",
+]
+
+# What Petr says when the player calls him, in the order of the repair (see hints.rs).
+[[hints]]
+to = "PSU"
+done = ["CN7 pin 4", "PSU pin 4", "SW1 pin 4"]
+say = "Before you touch the board, see if anything comes into it. Measure CN7 pin 4."
+
+[[hints]]
+to = "PSU"
+say = "Nothing at the power socket, so the board is not to blame. Put in another power supply: replace the PSU."

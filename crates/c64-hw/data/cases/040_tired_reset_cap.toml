@@ -1,0 +1,40 @@
+id = "040_tired_reset_cap"
+board = "250469"
+title = "It never wakes up"
+customer = "Black screen with the light on. It was in the attic for twenty years. When I tried it last spring it needed a few seconds to start, now it doesn't start at all."
+difficulty = 4
+# The reset capacitor leaks and never charges up.
+faults = [ { kind = "leaky", component = "C43", ohms = 900.0 } ]
+background = """
+At power-on C43 charges through a 3.3 k resistor and the CPU is released when
+it is full. This old electrolytic leaks so much that it never gets above about
+1 V. The Schmitt trigger U23 keeps seeing low and holds the reset. Every chip
+in the reset chain is good and does what it is told. Follow the signal back:
+U6 pin 40, U22, U23, and there is a voltage that is not a logic level at all.
+A typical ageing fault, made up for the game.
+"""
+sources = [
+  "https://www.zimmers.net/anonftp/pub/cbm/schematics/computers/c64/250469-rev.B-left-corrected2.gif (C43, RP3, U23 pins 5/6, U22 pins 1/2)",
+  "https://ist.uwaterloo.ca/~schepers/MJK/blackscreen.html (is the reset line high?)",
+  "https://retrotechwiki.com/Commodore_64C_Capacitor_Replacement_Guide (250469 electrolytics incl. C43)",
+]
+
+# What Petr says when the player calls him, in the order of the repair (see hints.rs).
+[[hints]]
+to = "C43"
+done = ["U6 pin 40"]
+say = "Black screen after years in the attic. Is the CPU allowed to start? Check its reset, U6 pin 40."
+
+[[hints]]
+to = "C43"
+done = ["U22 pin 1", "U22 pin 2", "U23 pin 6"]
+say = "Low, the CPU is held. Go backwards through the reset circuit: U22 pin 1, then U23 pin 6."
+
+[[hints]]
+to = "C43"
+done = ["U23 pin 5", "C43 pin 1", "Ohms C43 pin 1", "Magnify C43"]
+say = "U23 only repeats what it sees on pin 5. Measure that with the voltmeter, not with the probe."
+
+[[hints]]
+to = "C43"
+say = "About 1 V, and it should be 5. The capacitor there leaks and never charges. Replace C43."

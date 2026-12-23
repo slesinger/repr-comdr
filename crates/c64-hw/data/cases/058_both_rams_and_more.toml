@@ -1,0 +1,40 @@
+id = "058_both_rams_and_more"
+board = "250469"
+title = "Two hot chips"
+customer = "Black screen. Two small chips beside each other get so hot I can't touch them. A club member said: 'That's just the RAM, half an hour.' He's had it for three weeks."
+difficulty = 5
+# Both RAM chips and, hidden behind them, CIA 1.
+faults = [
+  { kind = "stuck_pin", component = "U10", pin = 2, level = "low" },
+  { kind = "stuck_pin", component = "U11", pin = 15, level = "high" },
+  { kind = "dead", component = "U1" },
+]
+background = """
+In the repair log this follows, both 41464 memory chips had failed and ran
+very hot. With new RAM the machine started, and only then did a third fault
+show: CIA 1 was dead as well. The flash code of the diagnostic cartridge
+reports only the lowest bad bit, so after U10 the count changes from 1 to 7
+and points at U11. In the game the RAM faults are single data pins and the
+chips do not run hotter than usual.
+"""
+sources = [
+  "https://retrorepairsandrefurbs.com/2021/08/01/commodore-64-assy-250469-board-repairs/ (board #2: U10 and U11, then U1)",
+]
+
+# What Petr says when the player calls him, in the order of the repair (see hints.rs).
+[[hints]]
+to = "U10"
+done = ["Plug repr-comdr diagnostic cartridge"]
+say = "RAM, he's right about that. But let the diagnostic cartridge count for you."
+
+[[hints]]
+to = "U10"
+say = "One flash is data bit 0, that is in U10. The code shows only the lowest bad bit, so there may be more. Replace U10 and look again."
+
+[[hints]]
+to = "U11"
+say = "Now it flashes seven times, bit 6. That is the other one: replace U11."
+
+[[hints]]
+to = "U1"
+say = "It starts, but the cursor is missing and the keys are dead. The cartridge shows CIA 1 BAD. Not half an hour after all: replace U1."

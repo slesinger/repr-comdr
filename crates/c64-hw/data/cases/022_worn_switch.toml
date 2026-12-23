@@ -1,0 +1,34 @@
+id = "022_worn_switch"
+board = "250469"
+title = "Nothing. Not even the light"
+customer = "I flip the switch and nothing happens: no light, no picture. For months I had to wiggle the switch until it caught."
+difficulty = 1
+# Worn contacts in the power switch: neither 5 V nor 9 V AC gets past it.
+faults = [ { kind = "open", component = "SW1" } ]
+background = """
+The rocker switch SW1 carries both the 9 V AC and the 5 V of the power supply.
+Its contacts wear and oxidise until nothing gets through. The 5 V is there
+before the switch and missing behind it. A repair log of a 250469 with no
+light and no picture found no 5 V passing the switch; two more boards in the
+same log series needed a new one.
+"""
+sources = [
+  "https://breadbox64.com/c64-repair-logs/commodore64c/assy-250469-rev-3-2/ (no 5 V through the switch, switch replaced)",
+  "https://breadbox64.com/c64-repair-logs/commodore64c/assy-250469-rev-4-2/ (rough switch, touching it made the screen flicker)",
+  "https://www.zimmers.net/anonftp/pub/cbm/schematics/computers/c64/250469-rev.B-right-corrected2.gif (SW1 between CN7 and the board)",
+]
+
+# What Petr says when the player calls him, in the order of the repair (see hints.rs).
+[[hints]]
+to = "SW1"
+done = ["CN7 pin 4", "SW1 pin 4", "PSU pin 4"]
+say = "No light means no 5 V. Start where it comes in: measure CN7 pin 4, the power socket."
+
+[[hints]]
+to = "SW1"
+done = ["SW1 pin 5"]
+say = "The power supply does its job. Follow the 5 V one step further: SW1 pin 4 is the way in, SW1 pin 5 the way out."
+
+[[hints]]
+to = "SW1"
+say = "5 V goes into the switch and does not come out. Replace SW1."

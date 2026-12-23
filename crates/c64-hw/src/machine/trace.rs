@@ -9,6 +9,7 @@
 use std::collections::VecDeque;
 
 use super::*;
+use crate::vic::BusUse;
 
 /// Level of a digital line over a stretch of time.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -92,6 +93,13 @@ struct Seen {
 pub(super) struct Trace {
     bus: VecDeque<BusCycle>,
     selected: Option<Sig>,
+    /// When the CPU has the bus in the running instruction, and which of
+    /// those cycles write.
+    slots: [u64; 8],
+    planned: u8,
+    writes: u8,
+    /// The slot of the next access.
+    next: u8,
     lines: u64,
     changes: VecDeque<(u64, u64)>,
     now: Seen,
@@ -110,9 +118,37 @@ impl Trace {
         self.selected
     }
 
-    /// One access of the CPU; `now` is the start of its instruction.
+    /// The opcode is read: the instruction takes `len` cycles.
+    pub(super) fn plan(&mut self, len: u8, writes: u8) {
+        self.planned = len.min(8);
+        self.writes = writes;
+        self.next = 1;
+    }
+
+    /// Cycle number `n` of the instruction runs at `at`.
+    pub(super) fn slot(&mut self, n: u8, at: u64) {
+        if let Some(s) = self.slots.get_mut(usize::from(n)) {
+            *s = at;
+        }
+    }
+
+    /// The core makes all accesses of an instruction at once, at `now`, its
+    /// last cycle: spread them over the cycles they belong to.
+    fn place(&mut self, now: u64, write: bool) -> u64 {
+        while write && self.next < self.planned && self.writes & (1 << self.next) == 0 {
+            self.next += 1;
+        }
+        if self.next >= self.planned {
+            return now;
+        }
+        self.next += 1;
+        self.slots[usize::from(self.next - 1)]
+    }
+
+    /// One access of the CPU.
     pub(super) fn access(&mut self, now: u64, addr: u16, data: u8, driven: u8, write: bool) {
-        let at = self.bus.back().map_or(now, |b| now.max(b.at + 1));
+        let at = self.place(now, write);
+        let at = self.bus.back().map_or(at, |b| at.max(b.at + 1));
         if self.bus.len() == BUS_CYCLES {
             self.bus.pop_front();
         }
@@ -160,11 +196,13 @@ impl Trace {
         };
     }
 
-    /// The access running in cycle `c`; the CPU repeats the last one in a
-    /// cycle the core did not report.
-    fn at(&self, c: u64) -> Option<&BusCycle> {
+    /// The access running in cycle `c`. In a cycle the core did not report
+    /// the CPU reads the last address again.
+    fn at(&self, c: u64) -> Option<BusCycle> {
         let i = self.bus.partition_point(|b| b.at <= c);
-        self.bus.get(i.checked_sub(1)?)
+        let mut b = *self.bus.get(i.checked_sub(1)?)?;
+        b.write &= b.at == c;
+        Some(b)
     }
 }
 
@@ -180,46 +218,46 @@ pub(super) fn io_select(addr: u16) -> Sig {
     }
 }
 
-/// The VIC-II stops the CPU on every eighth line of the display to fetch a
-/// row of characters: BA low in these cycles of the line, AEC three later.
-/// Drawn on the pins only, the CPU core does not wait yet.
-const BAD_LINE: std::ops::Range<u64> = 11..54;
-const DISPLAY_LINES: std::ops::Range<u64> = 48..248;
-
-/// The registers that shape the VIC-II's bus timing.
+/// What the VIC-II does on the bus.
 #[derive(Debug, Clone, Copy, Default)]
-pub struct VicBus {
-    /// Display enabled (DEN).
-    pub display: bool,
-    /// Vertical scroll, 0-7: which lines are bad lines.
-    pub yscroll: u64,
+pub struct VicBus<'a> {
+    /// Its last frame, one entry per cycle; empty when it never ran.
+    log: &'a [BusUse],
     /// Characters come from the character ROM.
-    pub char_rom: bool,
+    char_rom: bool,
 }
 
-impl VicBus {
-    fn bad_line(&self, cycle: u64) -> bool {
-        let line = cycle / CYCLES_PER_LINE % LINES_PER_FRAME;
-        self.display && DISPLAY_LINES.contains(&line) && line % 8 == self.yscroll
+impl VicBus<'_> {
+    fn at(&self, cycle: u64) -> BusUse {
+        self.log
+            .get((cycle % CYCLES_PER_FRAME) as usize)
+            .copied()
+            .unwrap_or_default()
     }
 
     /// BA in this cycle.
     pub fn ba(&self, cycle: u64) -> bool {
-        !(self.bad_line(cycle) && BAD_LINE.contains(&(cycle % CYCLES_PER_LINE)))
+        !self.at(cycle).ba_low
     }
 
     /// AEC in the second half of this cycle (it is always low in the first).
     pub fn aec(&self, cycle: u64) -> bool {
-        self.ba(cycle) || cycle % CYCLES_PER_LINE < BAD_LINE.start + 3
+        !self.at(cycle).takes_bus
+    }
+
+    /// The CPU was stopped at least once in the last frame.
+    pub fn stops_cpu(&self) -> bool {
+        self.log.iter().any(|u| u.ba_low)
     }
 
     /// The VIC-II's own access in the first half reads the character ROM.
     fn reads_char_rom(&self, cycle: u64) -> bool {
-        let line = cycle / CYCLES_PER_LINE % LINES_PER_FRAME;
-        self.char_rom
-            && self.display
-            && DISPLAY_LINES.contains(&line)
-            && (15..55).contains(&(cycle % CYCLES_PER_LINE))
+        self.char_rom && self.at(cycle).graphics
+    }
+
+    /// ... in at least one cycle of the last frame.
+    pub(super) fn shows_char_rom(&self) -> bool {
+        self.char_rom && self.log.iter().any(|u| u.graphics)
     }
 
     /// Signals the VIC-II makes on its own, with or without a CPU, over the
@@ -307,15 +345,16 @@ impl C64Bus {
         }
     }
 
-    pub(super) fn vic_bus(&self) -> VicBus {
-        let pins = self.cia2.regs[0] | !self.cia2.regs[2];
+    pub(super) fn vic_bus(&self) -> VicBus<'_> {
+        if !self.wiring.vic {
+            return VicBus::default();
+        }
         VicBus {
-            display: self.vic[0x11] & 0x10 != 0,
-            yscroll: u64::from(self.vic[0x11] & 7),
+            log: self.vic.bus_log(),
             // Banks 0 and 2 show the character ROM at $1000-$1FFF.
-            char_rom: self.wiring.cia2
-                && pins & 1 != 0
-                && self.vic[0x18] & 0x0C == 0x04
+            char_rom: self.vic_bank() & 1 == 0
+                && self.vic.reg(0x18) & 0x0C == 0x04
+                && self.vic.reg(0x11) & 0x20 == 0
                 && !self.lines().ultimax(),
         }
     }
@@ -359,7 +398,12 @@ impl C64Bus {
                 // pull-ups RP4 on the top four.
                 let t = c as f64;
                 push(&mut out, t + 0.05, (b >= 12 || noise(c, b)).into());
-                push(&mut out, t + 0.55, (bus.addr & (1 << b) != 0).into());
+                let second = if vic.aec(c) {
+                    bus.addr & (1 << b) != 0
+                } else {
+                    b >= 12 || noise(c + 1, b)
+                };
+                push(&mut out, t + 0.55, second.into());
             }
         } else if let Some(b) = bit_after(net, "D", 7) {
             let (bm, bv) = w.bus_data_stuck;
@@ -376,7 +420,9 @@ impl C64Bus {
                     } else {
                         Level::Float
                     };
-                    let cpu = if bus.driven & (1 << b) == 0 {
+                    let cpu = if !vic.aec(c) {
+                        v
+                    } else if bus.driven & (1 << b) == 0 {
                         Level::Float
                     } else {
                         (bus.data & (1 << b) != 0).into()
@@ -396,7 +442,7 @@ impl C64Bus {
                 } else {
                     (c4.apply_stuck(self.color[(c % 1000) as usize]) & (1 << b) != 0).into()
                 };
-                let cpu = if bus.driven & (1 << b) == 0 {
+                let cpu = if !vic.aec(c) || bus.driven & (1 << b) == 0 {
                     own
                 } else if c4.stuck_mask & (1 << b) != 0 {
                     (c4.stuck_val & (1 << b) != 0).into()
@@ -413,7 +459,10 @@ impl C64Bus {
                 let t = c as f64;
                 push(&mut out, t + 0.05, noise(c, b).into());
                 push(&mut out, t + 0.2, noise(c + 1, b + 1).into());
-                if w.pla {
+                if !vic.aec(c) {
+                    push(&mut out, t + 0.55, noise(c + 2, b).into());
+                    push(&mut out, t + 0.7, noise(c + 3, b + 1).into());
+                } else if w.pla {
                     push(&mut out, t + 0.55, (bus.addr & (1 << b) != 0).into());
                     push(&mut out, t + 0.7, (bus.addr & (0x100 << b) != 0).into());
                 } else {
@@ -423,7 +472,11 @@ impl C64Bus {
         } else if net == "RW" {
             for (c, bus) in cycles() {
                 push(&mut out, c as f64 + 0.05, Level::High);
-                push(&mut out, c as f64 + 0.55, (!bus.write).into());
+                push(
+                    &mut out,
+                    c as f64 + 0.55,
+                    (!bus.write || !vic.aec(c)).into(),
+                );
             }
         } else {
             let sig = sig_for_net(net)?;
@@ -436,7 +489,10 @@ impl C64Bus {
                     push(&mut out, t + 0.48, Level::High);
                 }
                 let port_b = |s: Sig| bus.select == Some(s) && bus.addr & 0x0F == 1;
-                let low = if is(Sig::RomCs) {
+                let low = if !vic.aec(c) {
+                    // The VIC-II fetches from the DRAM in this half too.
+                    is(Sig::Casram)
+                } else if is(Sig::RomCs) {
                     matches!(bus.select, Some(Sig::Basic | Sig::Kernal))
                 } else if is(Sig::RamRw) {
                     bus.write && bus.select == Some(Sig::Casram)
@@ -512,8 +568,35 @@ impl Machine {
             .or_else(|| bus.bus_edges(net))
     }
 
-    /// The VIC-II's bus timing as its registers set it now.
-    pub fn vic_bus(&self) -> VicBus {
+    /// What the VIC-II did on the bus in its last frame.
+    pub fn vic_bus(&self) -> VicBus<'_> {
         self.cpu.memory.vic_bus()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn recorded_accesses_fit_between_the_vic_cycles() {
+        let mut m = Machine::new(Wiring::healthy(), None);
+        m.run_frames(150);
+        let (bus, vic) = (&m.cpu.memory, m.vic_bus());
+        // 25 bad lines of 43 cycles, the last 40 of them without the CPU.
+        let count = |f: &dyn Fn(u64) -> bool| (0..CYCLES_PER_FRAME).filter(|c| f(*c)).count();
+        assert_eq!(count(&|c| !vic.ba(c)), 25 * 43);
+        assert_eq!(count(&|c| !vic.aec(c)), 25 * 40);
+
+        let trace = &bus.trace.bus;
+        assert_eq!(trace.len(), BUS_CYCLES);
+        assert!(trace.back().unwrap().at < m.cycles());
+        for b in trace
+            .iter()
+            .filter(|b| b.at + CYCLES_PER_FRAME > m.cycles())
+        {
+            assert!(vic.aec(b.at), "the CPU has no bus: {b:?}");
+            assert!(b.write || vic.ba(b.at), "the CPU waits: {b:?}");
+        }
     }
 }

@@ -1,0 +1,29 @@
+id = "047_wobbly_socket"
+board = "250469"
+title = "It depends on the cable"
+customer = "The disk drive only worked when I held the plug to one side. Now it doesn't work at all. I've already tried another cable and another drive."
+difficulty = 2
+# Cracked solder joint on the DATA pin of the serial socket.
+faults = [ { kind = "cold_joint", component = "CN4", pin = 5 } ]
+background = """
+Every time the plug goes in and out, the serial socket CN4 is pushed against
+its solder joints. Pin 5, DATA, has finally cracked off. The magnifier shows
+the ring around the pin, and the ohmmeter finds no way from CN4 pin 5 to CIA
+2. Fresh solder and it works again. A well-meant new CIA or 7406 would not
+help. The customer's story is made up; dry joints and hairline cracks are on
+the checklist for this error.
+"""
+sources = [
+  "https://ist.uwaterloo.ca/~schepers/MJK/dnp.html (device not present: cracks and dry joints)",
+  "https://forums.atariage.com/topic/319968-my-c64-and-1541-arent-talking-to-each-other/ (serial port solder reflowed as one of the first steps)",
+]
+
+# What Petr says when the player calls him, in the order of the repair (see hints.rs).
+[[hints]]
+to = "CN4"
+done = ["Magnify CN4", "Ohms CN4 pin 5"]
+say = "If it depends on how you hold the plug, look at the socket. Take the magnifier to CN4."
+
+[[hints]]
+to = "CN4"
+say = "There, a crack around pin 5. Resolder CN4 pin 5, no new parts needed."

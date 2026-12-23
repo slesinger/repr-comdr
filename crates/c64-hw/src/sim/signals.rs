@@ -145,7 +145,7 @@ impl Simulation {
             n if n.starts_with("CIA2_P") => when(self.cia_works("CIA2_CS"), High, Floating),
             "BA" => match &self.machine {
                 _ if !vic => Low,
-                Some(m) if m.vic_bus().display => Pulsing,
+                Some(m) if m.vic_bus().stops_cpu() => Pulsing,
                 _ => High,
             },
             "AEC" => when(vic, Pulsing, Low),

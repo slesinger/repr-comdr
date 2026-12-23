@@ -1,0 +1,34 @@
+id = "044_off_key"
+board = "250469"
+title = "It plays the wrong tunes"
+customer = "The music is all wrong. It isn't quiet, it plays loud and clear, but the notes are off and some instruments sound like a vacuum cleaner."
+difficulty = 4
+# Cold joint on data line D6 of the SID.
+faults = [ { kind = "cold_joint", component = "U9", pin = 21 } ]
+background = """
+The CPU tells the SID what to play by writing into its registers over D0 to
+D7. The leg of D6 has a cracked joint, so bit 6 of every value is wrong: wrong
+notes, wrong waveforms, wrong volume. The audio path and the supplies are
+perfect. The usual reflex is a new SID, and that would even help, because its
+legs get fresh solder. Resoldering one leg is cheaper. The pin is made up for
+the game.
+"""
+sources = [
+  "https://blog.retroleum.co.uk/electronics-articles/commodore-64-breadbin-common-faults/ (garbled sound, missing voices)",
+  "https://www.zimmers.net/anonftp/pub/cbm/documents/chipdata/6581.zip (6581 pin configuration: pin 21 = D6)",
+]
+
+# What Petr says when the player calls him, in the order of the repair (see hints.rs).
+[[hints]]
+to = "U9"
+done = ["Plug repr-comdr diagnostic cartridge", "Plug repr-comdr SID test cartridge"]
+say = "Loud and wrong means the chip plays, but not what it is told. See what the diagnostic cartridge says about the SID."
+
+[[hints]]
+to = "U9"
+done = ["Magnify U9", "U9 pin 21"]
+say = "It can't read the chip properly. The supply is fine, so check the data lines at its legs, U9 pins 15 to 22. The magnifier is the fastest way."
+
+[[hints]]
+to = "U9"
+say = "Pin 21 has a crack around it, that is D6. Resolder U9 pin 21."

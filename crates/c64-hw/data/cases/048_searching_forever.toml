@@ -1,0 +1,35 @@
+id = "048_searching_forever"
+board = "250469"
+title = "SEARCHING FOR ever"
+customer = "No disk drive works on it. A repairman changed the 7406, he said it's always the 7406. It wasn't. The test cartridge says both CIAs are OK."
+difficulty = 4
+# CIA 2 input PA7 (serial DATA) is shorted low.
+faults = [ { kind = "stuck_pin", component = "U2", pin = 9, level = "low" } ]
+background = """
+CIA 2 passes its self-test, but its input PA7, the one that listens to the
+DATA line, is shorted low. The computer always hears 'busy' and never gets an
+answer from the drive. The diagnostic cartridge tests registers and timers,
+not this pin. The logic probe does: DATA lies low with nothing plugged in. The
+hands-on lesson: a test that says OK only speaks for what it tests. The pin is
+made up for the game.
+"""
+sources = [
+  "https://ist.uwaterloo.ca/~schepers/MJK/dnp.html (test whether the CIA reads CLK and DATA on PA6 and PA7)",
+  "https://forums.atariage.com/topic/319968-my-c64-and-1541-arent-talking-to-each-other/ (LOAD hangs, U2 replaced)",
+  "https://www.zimmers.net/anonftp/pub/cbm/schematics/computers/c64/250469-rev.B-left-corrected2.gif (U2 PA6/PA7 on the serial port)",
+]
+
+# What Petr says when the player calls him, in the order of the repair (see hints.rs).
+[[hints]]
+to = "U2"
+done = ["CN4 pin 5", "U2 pin 9", "CN4 pin 4"]
+say = "The driver chip is new, fine. Look at the bus itself with nothing plugged in: logic probe on CN4 pins 4 and 5."
+
+[[hints]]
+to = "U2"
+done = ["U2 pin 9"]
+say = "DATA is held low by something in the computer. That line ends on U2 pin 9."
+
+[[hints]]
+to = "U2"
+say = "The cartridge only tests the timers and registers, not this pin. The input is shorted: replace U2."

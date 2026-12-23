@@ -9,7 +9,7 @@ use c64_hw::effort::{self, Ledger};
 use c64_hw::firmware::Firmware;
 use c64_hw::hints::{self, Advice};
 use c64_hw::machine::{CYCLES_PER_FRAME, Cartridge};
-use c64_hw::{Audio, CaseOutcome, Install, LogicLevel, Screen, Simulation, builtin};
+use c64_hw::{Audio, CaseOutcome, Install, LogicLevel, Screen, Simulation, TapeMotor, builtin};
 use godot::prelude::*;
 
 struct ReprComdr;
@@ -36,6 +36,18 @@ pub struct RepairBench {
     #[init(val = DocIndex::builtin())]
     docs: DocIndex,
     base: Base<RefCounted>,
+}
+
+fn disk_name(ok: bool) -> &'static str {
+    if ok { "ok" } else { "no_answer" }
+}
+
+fn tape_name(m: TapeMotor) -> &'static str {
+    match m {
+        TapeMotor::Ok => "ok",
+        TapeMotor::Dead => "dead",
+        TapeMotor::AlwaysOn => "always_on",
+    }
 }
 
 fn outcome_name(o: Option<CaseOutcome>) -> &'static str {
@@ -272,6 +284,26 @@ impl RepairBench {
                 }
             }
             _ => "off",
+        })
+    }
+
+    /// "off" | "no_answer" | "ok": a disk drive on the serial port answers.
+    /// "off" also while the machine does not reach READY.
+    #[func]
+    fn disk(&self) -> GString {
+        GString::from(match self.at_ready() {
+            Some(s) => disk_name(s.disk_ok()),
+            None => "off",
+        })
+    }
+
+    /// "off" | "dead" | "always_on" | "ok": the motor of a datasette on the
+    /// cassette port. "off" also while the machine does not reach READY.
+    #[func]
+    fn tape(&self) -> GString {
+        GString::from(match self.at_ready() {
+            Some(s) => tape_name(s.tape_motor()),
+            None => "off",
         })
     }
 
@@ -1089,7 +1121,7 @@ impl RepairBench {
     }
 
     /// Try a chip in another, working C64 (#87) and put it back where it was.
-    /// {error} or {screen, audio, keyboard, good}: how that machine behaved.
+    /// {error} or {screen, audio, keyboard, disk, tape, good}: how that machine behaved.
     #[func]
     fn try_chip(&mut self, designator: GString) -> VarDictionary {
         let cost = self.try_chip_cost(designator.clone());
@@ -1118,6 +1150,9 @@ impl RepairBench {
                     _ => "off",
                 };
                 out.set("keyboard", keys);
+                let ready = sym.screen == Screen::Ready;
+                out.set("disk", if ready { disk_name(sym.disk) } else { "off" });
+                out.set("tape", if ready { tape_name(sym.tape) } else { "off" });
                 out.set("good", sym == c64_hw::Symptoms::HEALTHY);
                 self.charge(
                     format!("Try {d} in another C64"),
@@ -1324,6 +1359,13 @@ impl RepairBench {
             }
             Err(e) => GString::from(e.as_str()),
         }
+    }
+
+    /// The machine, while it is on and shows READY.
+    fn at_ready(&self) -> Option<&Simulation> {
+        self.sim
+            .as_ref()
+            .filter(|s| s.is_powered() && s.screen() == Screen::Ready)
     }
 
     fn charge(&mut self, action: impl Into<String>, cost: u32) {

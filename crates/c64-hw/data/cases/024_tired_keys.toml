@@ -1,0 +1,29 @@
+id = "024_tired_keys"
+board = "250469"
+title = "It won't take RETURN"
+customer = "I can type a program but RETURN does nothing, and neither do the N key and the full stop. My kids played on it a lot. It's just those three keys."
+difficulty = 1
+# Three worn contacts that share neither a row nor a column.
+faults = [
+  { kind = "dead_key", component = "KB1", column = 0, row = 1 },
+  { kind = "dead_key", component = "KB1", column = 4, row = 7 },
+  { kind = "dead_key", component = "KB1", column = 5, row = 4 },
+]
+background = """
+RETURN is on PA0/PB1, N on PA4/PB7 and the full stop on PA5/PB4 of the
+keyboard matrix: three different columns and three different rows. No single
+line and no CIA pin can explain that, so the fault sits in the keys
+themselves. Every key presses a small conductive pad on two tracks; dirt and
+wear stop it. Cleaning the board and the pads with alcohol is the usual cure.
+Which keys fail here is made up for the game.
+"""
+sources = [
+  "https://linuxjedi.co.uk/australian-commodore-64-keyboard-repair/amp/ (RETURN dead, other keys unreliable; contacts cleaned)",
+  "https://blog.retroleum.co.uk/electronics-articles/commodore-64-breadbin-common-faults/ (intermittent keys: clean the contacts)",
+  "https://www.c64-wiki.com/wiki/Keyboard (keyboard matrix)",
+]
+
+# What Petr says when the player calls him, in the order of the repair (see hints.rs).
+[[hints]]
+to = "KB1"
+say = "Look the three keys up in the keyboard matrix. No row and no column in common, so it is not the CIA. The contacts are dirty: open the keyboard KB1 and clean them."

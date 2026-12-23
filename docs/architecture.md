@@ -86,8 +86,9 @@ odpovídá:
   Vybavovací signály I/O (/VIC, /SID, IO1, IO2), /CS ROM za hradlem U3, RAM R/W,
   /IRQ, /NMI, porty obou CIA, sériová sběrnice i P0–P3 se zaznamenávají také
   (`machine/trace.rs`).
-- **Obraz:** VIC-II vykreslí textový režim 384×272 přes stejnou vrstvu závad
-  (vadná DRAM = smetí na obrazovce). Paleta: měření Pepto (jen čísla).
+- **Obraz:** VIC-II (`src/vic.rs`) kreslí 384×272 bodů cyklus po cyklu a čte
+  paměť přes stejnou vrstvu závad (vadná DRAM = smetí na obrazovce, i ve
+  spritech). Paleta: měření Pepto (jen čísla).
 
 **Vlastní firmware desky.** ROM Commodore nedodáváme. V U4 (BASIC+KERNAL) je
 náš **otevřený KERNAL** (`rom/kernal.s`, MIT): reset, zásobník, inicializace
@@ -111,8 +112,8 @@ Settings (`game/scripts/rom_settings.gd`); ukládá se jen cesta k souboru
 (`user://settings.cfg`). `Firmware::from_images` bere 8KB BASIC a KERNAL, nebo
 16KB ROM 251913 pro obojí, a 4KB znakovou ROM. Platí od dalšího zapnutí.
 Originální KERNAL potřebuje přerušení: CIA 1 (časovače A/B, i B počítající A)
-a raster VIC-II táhnou /IRQ, CIA 2 a klávesa RESTORE /NMI. TOD, sprity, bitmapa
-a kolize zatím chybí. S vlastním BASICem se obraz posuzuje jen do prvního
+a raster VIC-II táhnou /IRQ, CIA 2 a klávesa RESTORE /NMI. TOD
+zatím chybí. S vlastním BASICem se obraz posuzuje jen do prvního
 stisku klávesy, pak platí poslední verdikt (program si s obrazem může dělat
 cokoli). Vyhodnocení opravy běží vždy s naším firmwarem. Klávesy
 PC převádí `c64_keys.gd` podle napsaného znaku.
@@ -127,7 +128,7 @@ Přepínání bank je v `cartridge.rs`: `Mapper` = druh desky, `CartPort` = živ
 stav registrů, linek /GAME a /EXROM. Umí CRT typ 0, 5 Ocean, 7 Fun Play,
 8 Super Games, 15 C64 Game System, 17 Dinamic, 19 Magic Desk a 32 EasyFlash
 (bez zápisu do flash). Registry podle CRT.TXT Petera Scheperse a EasyFlash
-Programmer's Guide. Hry z cartridge narazí na to, že VIC-II neumí sprity ani bitmapu.
+Programmer's Guide.
 
 **Freezery.** CRT typ 1 Action Replay (4.x až 6), 9 Nordic Power / Atomic Power
 a 36 Retro Replay. Není to jeden a tentýž klon: mají společný registr $DE00
@@ -150,6 +151,19 @@ model zapisuje do RAM cartridge i C64. Chybí: zápis do flash a clockport Retro
 Replay, zatuhnutí Action Replay při čtení $DE00 a starší nebo jiné freezery
 (Action Replay MK2 až MK4, Final Cartridge III, Super Snapshot). Firmware
 volá rutiny původního KERNALu, takže potřebuje ROM hráče ze Settings.
+
+**VIC-II po cyklech.** `src/vic.rs` je psaný od nuly podle článku Christiana
+Bauera „The MOS 6567/6569 video controller (VIC-II)“ a Programmer's Reference
+Guide; kód z emulátorů v něm není. Umí všech osm grafických režimů (tři
+neplatné jsou černé), jemný posun, 24/25 řádků a 38/40 sloupců, otevření
+rámečku, osm spritů (zvětšení, multicolor, priorita, kolize, opakované použití)
+a přerušení od rastru a kolizí. Na řádku se znaky (bad line) a při čtení spritů
+zastaví CPU. Jádro 6502 počítá po celých instrukcích, proto `BusCycles` pro
+každý opcode ví, které cykly čtou a které píšou: přístup do paměti nebo
+registru se stane v posledním cyklu instrukce, INC/ASL zapíše nejdřív starou
+hodnotu (tak hry potvrzují `$D019`) a vstup do přerušení stojí 7 cyklů. Obraz
+je vždy poslední dokreslený snímek. Chybí světelné pero, šedé body 8565 při
+zápisu barvy a drobné rozdíly mezi revizemi při změně režimu uprostřed řádku.
 
 **Klávesnice a case (#10).** Klávesnice je součástka `KB1` (druh `keyboard`,
 mimo desku, na zástrčce jako zdroj); piny odpovídají CN1. Závady: `dead_key`
@@ -185,8 +199,8 @@ z emulace: mrtvá PLA a zaseknutý D7 v U11 = černá (KERNAL spadne na
 zásobníku dřív, než nastaví VIC-II), mrtvá U5 = smetí, ostatní READY.
 Napájení, hodiny a zvuk dál počítá funkční model.
 
-Zjednodušení: časování po instrukcích (ne po půlcyklech), VIC-II nekrade cykly,
-jen textový režim; CIA jen registry a časovače A/B bez přerušení; open bus = poslední bajt, který CPU na sběrnici viděl.
+Zjednodušení: časování po instrukcích (ne po půlcyklech; VIC-II sám po
+cyklech); CIA jen registry a časovače A/B s přerušením, bez TOD; open bus = poslední bajt, který CPU na sběrnici viděl.
 
 **Diagnostická cartridge** (`rom/diag.s`, vlastní kód pod MIT, žádný kód
 Commodore ani Dead Test) je Ultimax cartridge 8 KB na $E000. Nepotřebuje
@@ -422,6 +436,18 @@ Test hlídá, že každý díl desky 250469 má aspoň jeden odkaz.
 - Případ 008: zkrat uvnitř CIA U1 (VCC–GND) → zdroj na limitu 1,5 A, +5 V
   spadne na ~2 V, LED sotva svítí, žádný signál; U1 pálí, ostatní čipy
   studené. Typický druh závady, ne jedna konkrétní oprava.
+- Případy 022–060 (39 zakázek) vycházejí z opravářských deníků, fór a
+  servisních návodů; každý má v `sources` odkaz a v `background` přiznává, co
+  je podle skutečné opravy a co vymyšlené. Pokrývají vypínač, zdroj, každý
+  velký čip, reset, napájení SID, zvukovou cestu, matici klávesnice, sériový
+  port, motor kazety a chyby po cizím pájení. Na úrovni Wizard se závady
+  schovávají jedna za druhou (056–060). `tests/case_stories.rs` hlídá, že stroj
+  ukazuje to, co říká zákazník, a že měření z Petrových rad vedou k závadě.
+- Příznaky „Disk drive“ (`Simulation::disk_ok`: CIA 2, 7406 U22, piny PA3–PA7
+  a kontakty CN4) a „Tape motor“ (`tape_motor`: Q1, Q2, CR1, R1, R3 a 9V
+  UNREG) platí jen v READY. Přerušený R9 umlčí zvuk mezi SID a Q3. Ochranné
+  diody sériového portu (CR9, CR11–CR17) deska zatím nemá, i když v denících
+  patří k častým závadám. Závady závislé na teplotě také chybí.
 - Kondenzátory (druh `capacitor`, piny `+`/`-`, parametry `uf`, `v_rated`):
   C63 (filtr 9V UNREG), C45 (čerpací) a C66 (zásobník) nábojové pumpy, C43
   (reset, parametr `pullup_ohms` = RP3). Závady `dried` (zbývá `remaining`
@@ -538,7 +564,7 @@ Test hlídá, že každý díl desky 250469 má aspoň jeden odkaz.
    KERNAL a znaková ROM~~ (hotovo, viz výše), ~~klávesnice~~ (hotovo). ~~jednoduchý
    monitor~~ (hotovo: v režimu psaní (F10) `M aaaa` vypíše 8 bajtů, `W aaaa xx` zapíše
    bajt, jinak „?“; BASIC zatím ne), ~~rolování~~ (hotovo: pod posledním řádkem
-   se vstupní oblast, řádky 6–24, posune o řádek nahoru; úvodní text zůstává). Dál: časování po cyklech (VIC-II krade cykly);
+   se vstupní oblast, řádky 6–24, posune o řádek nahoru; úvodní text zůstává). ~~časování VIC-II po cyklech~~ (hotovo);
    ~~závady adresních linek DRAM~~ (hotovo), ~~zaseknuté datové piny
    VIC-II, SID a CIA~~ (hotovo: tyto čipy mají piny D0-D7 z datasheetů;
    zkratovaný výstup drží linku na celé sběrnici při každém přístupu CPU
@@ -580,9 +606,10 @@ Test hlídá, že každý díl desky 250469 má aspoň jeden odkaz.
    proti KiCad replice) a něco ukazuje. Číslicové linky kreslí skutečný záznam:
    posledních 19 656 cyklů sběrnice a posledních 4096 změn portů a přerušení.
    Jádro počítá celé cykly, poloha hrany uvnitř cyklu (/RAS, /CAS, multiplex
-   MA0–MA7, půlcyklus VIC-II) je podle obvyklého časování C64; BA a AEC jdou
-   z registrů VIC-II (CPU se ale zatím nezastavuje) a adresy a data půlcyklu
-   VIC-II jsou náhodné bity. SYNC/LUM, COLOR a kompozit kreslí obraz z TV po
+   MA0–MA7, půlcyklus VIC-II) je podle obvyklého časování C64; BA a AEC jsou
+   skutečný záznam z VIC-II (špatné řádky i sprity, `Vic::bus_log`), CPU na nich
+   opravdu stojí a cykly sběrnice jsou na svém místě v řádku. Jen adresy a data
+   přístupů VIC-II jsou náhodné bity. SYNC/LUM, COLOR a kompozit kreslí obraz z TV po
    řádcích. **Odhady k ověření měřením:** úrovně videa, krystal U20, klidové
    napětí CAP1/CAP2 a EXT IN na SID. Vývody bez cesty (N.C.) plavou i ve hře.
    Zaseknutý řídicí pin drží celou síť; čip s utrženým nebo zaseknutým řídicím

@@ -1,0 +1,33 @@
+id = "038_open_pass_transistor"
+board = "250469"
+title = "Voltage in, nothing out"
+customer = "My C64 has gone silent. I changed the sound chip myself, soldered it nicely, but it is still silent. So it was good money for nothing."
+difficulty = 3
+# The series transistor of the SID supply is open.
+faults = [ { kind = "open", component = "Q5" } ]
+background = """
+Q5 is the transistor that delivers the SID's 9 V. It has failed open: 22 V on
+its collector, 9.6 V on its base, and nothing on its emitter. The new SID gets
+no supply and stays silent. A no-sound machine should always be measured at U9
+pin 28 before the chip is touched. A typical failure, not one documented
+repair.
+"""
+sources = [
+  "https://blog.retroleum.co.uk/electronics-articles/commodore-64-breadbin-common-faults/ (SID pin 28 low on a C64C: check Q5 and CR7)",
+  "https://www.zimmers.net/anonftp/pub/cbm/schematics/computers/c64/250469-rev.B-right-corrected2.gif (Q5 2SC1384: collector C66, base CR7, emitter SID pin 28)",
+]
+
+# What Petr says when the player calls him, in the order of the repair (see hints.rs).
+[[hints]]
+to = "Q5"
+done = ["U9 pin 28", "Q5 pin 1"]
+say = "Did anyone measure the supply before changing the chip? U9 pin 28 should have 9 V."
+
+[[hints]]
+to = "Q5"
+done = ["Q5 pin 2", "Q5 pin 3", "CR7"]
+say = "Nothing. That voltage comes out of transistor Q5. Measure its other two legs, pins 2 and 3."
+
+[[hints]]
+to = "Q5"
+say = "Both are right, 22 V and 9.6 V, and nothing comes out. The transistor is open. Replace Q5."
