@@ -15,11 +15,12 @@ const SLOTS := [
 	["kernal", "KERNAL", "8 KB, or the same 16 KB file"],
 	["chargen", "Characters", "4 KB"],
 	["disk", "Disk in the 1541-II", ".d64; without one, the disk with our test programs. Your file is never changed"],
+	["tape", "Cassette in the datasette", ".tap; without one, the cassette with our test programs"],
 ]
 const GOOD := Color("9fe870")
 const BAD := Color("e05040")
 const DIM := Color(0.6, 0.6, 0.6)
-const MAX_FILE := 2 << 20  # an EasyFlash image has a little over 1 MB
+const MAX_FILE := 8 << 20  # an EasyFlash image has 1 MB, the .tap of a full tape a few
 const CARTS := "carts"  # what is being picked: not a slot but the folder
 
 var data := {}  # slot -> PackedByteArray, empty = not chosen

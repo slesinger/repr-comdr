@@ -324,6 +324,16 @@ servisního schématu 251696, stejné stupně mají i modulátory MD6; rozmíst�
 dílů v plechovce je vymyšlené a RF část se nesimuluje. Kvůli předpětí Q1
 (R2 + R3) má +5 V proti GND 8,9 kΩ.
 
+**Kazetová mechanika 1530 (#139, `tape.rs`, `datasette.gd`):** stojí za
+disketovkou, konektor patří na CN3. Páska je řada pulzů: vlastní `.tap` (verze 0
+a 1) ze Settings, jinak kazeta s našimi programy, nahraná stejně, jak nahrává
+KERNAL. PLAY stáhne CASS_SENSE, program na portu P5 pustí motor a každý pulz
+udělá hranu na /FLAG u CIA 1. Dekódování je věc KERNALu v počítači, takže LOAD
+potřebuje hráčův originál (s ním jsme ho nezkoušeli); náš KERNAL jen točí motorem,
+dokud je klávesa dole. Závady motoru (Q1, Q2, CR1) a kontaktů CN3 jsou na
+páskách vidět, stejně jako signály na sondě a osciloskopu. Chybí SAVE,
+převíjení je okamžité a počítadlo je odhad.
+
 **Náhradní součástky (#134, `alternatives.rs`, `sim/alternatives.rs`):** menu
 U9, U7, U4 a M1 má položku „Something else“: ARMSID (filtruje sám, C70/C71
 nevadí), SwinSID Nano (hraje, ale registry nejdou číst), MOS 6581 na adaptéru

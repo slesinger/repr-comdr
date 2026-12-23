@@ -1,8 +1,9 @@
-//! The disk that comes with the 1541-II (issue #106): our own diagnostic
-//! programs and a small demo with music, assembled from `rom/disk/*.s`.
+//! The disk that comes with the 1541-II (issue #106) and the cassette with
+//! the datasette (#139): our own diagnostic programs and a small demo with music, assembled from `rom/disk/*.s`.
 
 use crate::d64::{Disk, FileType};
 use crate::firmware::assemble_builtin;
+use crate::tape::Tape;
 
 /// File name on the disk and source.
 const PROGRAMS: [(&str, &str); 5] = [
@@ -29,6 +30,12 @@ pub fn disk() -> Disk {
             .expect("the tools fit on a disk");
     }
     disk
+}
+
+/// The same programs on the cassette in the datasette.
+pub fn tape() -> Tape {
+    let files = PROGRAMS.map(|(name, src)| (name, program(name, src)));
+    Tape::record("REPR-COMDR TOOLS", &files)
 }
 
 #[cfg(test)]

@@ -53,6 +53,8 @@ const CPU_PORT: u8 = 35;
 const GAME: u8 = 39;
 const EXROM: u8 = 40;
 const RESTORE: u8 = 41;
+const CASS_SENSE: u8 = 42;
+const CASS_READ: u8 = 43;
 
 fn line_for_net(net: &str) -> Option<u8> {
     for (n, prefix) in ["CIA1_P", "CIA2_P"].iter().enumerate() {
@@ -74,6 +76,8 @@ fn line_for_net(net: &str) -> Option<u8> {
         "HIRAM" => CPU_PORT + 1,
         "CHAREN" => CPU_PORT + 2,
         "CASS_WRITE" => CPU_PORT + 3,
+        "CASS_SENSE" => CASS_SENSE,
+        "CASS_READ" => CASS_READ,
         "GAME" => GAME,
         "EXROM" => EXROM,
         "RESTORE_RC" => RESTORE,
@@ -308,7 +312,8 @@ impl C64Bus {
         let l = self.lines();
         let same = |bit: u8, high: bool| (self.trace.lines >> bit) & 1 == u64::from(high);
         let cart = same(GAME, l.game) && same(EXROM, l.exrom);
-        if !self.trace.dirty && cart && self.drive.is_none() && !self.trace.changes.is_empty() {
+        let still = self.drive.is_none() && self.deck.is_none();
+        if !self.trace.dirty && cart && still && !self.trace.changes.is_empty() {
             return;
         }
         self.trace.dirty = false;
@@ -324,6 +329,11 @@ impl C64Bus {
             (GAME, l.game),
             (EXROM, l.exrom),
             (RESTORE, !self.restore),
+            (CASS_SENSE, !self.tape_sensed()),
+            (
+                CASS_READ,
+                !self.wiring.tape_read || self.deck.as_ref().is_none_or(|d| d.read_line()),
+            ),
         ] {
             w |= u64::from(high) << bit;
         }

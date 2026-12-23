@@ -27,6 +27,7 @@ use crate::firmware::Firmware;
 use crate::machine::{Cartridge, ChipLink, Frame, Machine, Wiring};
 use crate::network::{self, Element, Junction, Network};
 use crate::sid::FilterCap;
+use crate::tape::{Datasette, Tape};
 
 mod alternatives;
 mod inspect;
@@ -253,6 +254,8 @@ pub struct Simulation {
     /// The disk drive, if plugged into the serial port. It is in here only
     /// while the machine is off; the running machine has it on its bus.
     drive: Option<Drive>,
+    /// The datasette, in the same way.
+    deck: Option<Datasette>,
     /// The lid of the RF modulator is off.
     lid_off: bool,
     /// Places with another part than the original: designator to the id in
@@ -310,6 +313,7 @@ impl Simulation {
             firmware: Firmware::open(),
             verdict: None,
             drive: None,
+            deck: None,
             lid_off: false,
             alternatives: BTreeMap::new(),
         }
@@ -389,6 +393,10 @@ impl Simulation {
             self.powered = false;
             if let Some(mut m) = self.machine.take() {
                 self.drive = m.drive_mut().take();
+                self.deck = m.deck_mut().take();
+                if let Some(d) = &mut self.deck {
+                    d.step(0, false);
+                }
             }
             self.reference = None;
         }
@@ -409,6 +417,7 @@ impl Simulation {
             d.reset();
             *machine.drive_mut() = Some(d);
         }
+        *machine.deck_mut() = self.deck.take();
     }
 
     /// Run long enough for the machine to boot (2 s), as a customer would
@@ -640,6 +649,48 @@ impl Simulation {
         }
     }
 
+    /// Plug a datasette into the cassette port, with a cassette in it.
+    pub fn connect_deck(&mut self, tape: Tape) {
+        *self.deck_slot() = Some(Datasette::new(tape));
+        self.events.push("datasette plugged in".into());
+    }
+
+    pub fn disconnect_deck(&mut self) {
+        if self.deck_slot().take().is_some() {
+            self.events.push("datasette unplugged".into());
+        }
+    }
+
+    fn deck_slot(&mut self) -> &mut Option<Datasette> {
+        match &mut self.machine {
+            Some(m) => m.deck_mut(),
+            None => &mut self.deck,
+        }
+    }
+
+    pub fn deck(&self) -> Option<&Datasette> {
+        match &self.machine {
+            Some(m) => m.deck(),
+            None => self.deck.as_ref(),
+        }
+    }
+
+    /// The datasette for its keys and its cassette.
+    pub fn deck_mut(&mut self) -> Option<&mut Datasette> {
+        self.deck_slot().as_mut()
+    }
+
+    /// No contact of the cassette port on `net` reaches the board.
+    fn tape_lost(&self, net: &str) -> bool {
+        let (lost, all) = self.lost_contacts(net);
+        all > 0 && lost == all
+    }
+
+    /// The program running now holds the motor bit P5 low.
+    fn calls_tape_motor(&self) -> bool {
+        self.machine.as_ref().is_some_and(Machine::calls_tape_motor)
+    }
+
     /// The running machine, if the CPU runs a cartridge program.
     pub fn machine(&self) -> Option<&Machine> {
         self.machine.as_ref()
@@ -674,6 +725,13 @@ impl Simulation {
         }
         if let Some(d) = &mut self.drive {
             d.step(cycles, Pulls::default());
+        }
+        // Without a running CPU nothing holds the motor back.
+        if self.powered && self.deck.is_some() {
+            let motor = self.tape_motor() == TapeMotor::AlwaysOn;
+            if let Some(d) = &mut self.deck {
+                d.step(cycles, motor);
+            }
         }
         self.heat_cycles += cycles;
         while self.heat_cycles >= HEAT_STEP_CYCLES {
@@ -842,6 +900,9 @@ impl Simulation {
             })
             .is_none_or(alive)
             && !self.serial_socket_cut();
+        w.tape_motor = self.tape_motor();
+        w.tape_sense = !self.tape_lost("CASS_SENSE");
+        w.tape_read = !self.tape_lost("CASS_READ");
         w.harness = self.harness;
         w.sid_filter = self.sid_filter_caps();
         w.sid_model = self.sid_model();
@@ -1589,8 +1650,9 @@ impl Simulation {
 
     /// A grounded-emitter NPN switch (Q2 on 250469) with its collector on
     /// `net` shorts the zener reference there to ground while it conducts.
-    /// Its base follows a CPU port bit; simplification: the bit reads high
-    /// (switch on) while the CPU is alive and powered.
+    /// Its base follows a CPU port bit; the bit reads high (switch
+    /// on) while the CPU is alive and powered, until a program calls the
+    /// datasette's motor.
     fn base_pulled_low(&self, net: &str, v: &HashMap<String, f32>) -> bool {
         self.board.components_of(ComponentKind::Npn).any(|q| {
             let on_net = q.pin_named("C").is_some_and(|p| p.net == net)
@@ -1602,8 +1664,24 @@ impl Simulation {
             }
             let base = q.pin_named("B").map_or("", |p| p.net.as_str());
             self.is_short(&q.designator)
-                || (self.cpu_port_high(v) && !self.resistor_open("CASS_MOTOR_CTL", base))
+                || (self.cpu_port_high(v)
+                    && !self.calls_tape_motor()
+                    && !self.resistor_open("CASS_MOTOR_CTL", base))
         })
+    }
+
+    /// The transistor on `net` (Q2 on 250469) lets the CPU switch the motor
+    /// off again.
+    fn motor_switch_works(&self, net: &str, v: &HashMap<String, f32>) -> bool {
+        self.cpu_port_high(v)
+            && self.board.components_of(ComponentKind::Npn).any(|q| {
+                q.pin_named("C").is_some_and(|p| p.net == net)
+                    && !self.is_open(&q.designator)
+                    && !self.resistor_open(
+                        "CASS_MOTOR_CTL",
+                        q.pin_named("B").map_or("", |p| p.net.as_str()),
+                    )
+            })
     }
 
     fn cpu_port_high(&self, v: &HashMap<String, f32>) -> bool {
@@ -1883,14 +1961,15 @@ impl Simulation {
         };
         let v = self.voltages();
         let volts = |net: &str| v.get(net).copied().unwrap_or(0.0);
-        if volts(out) > 1.0 {
+        let net = |n: &str| driver.pin_named(n).map_or("", |p| p.net.as_str());
+        // The motor may just run because the program wants it to.
+        let held = self.is_short(&driver.designator) || !self.motor_switch_works(net("B"), &v);
+        if volts(out) > 1.0 && (held || !self.calls_tape_motor()) {
             return TapeMotor::AlwaysOn;
         }
-        let (lost, all) = self.lost_contacts(out);
-        if all > 0 && lost == all {
+        if self.tape_lost(out) {
             return TapeMotor::Dead;
         }
-        let net = |n: &str| driver.pin_named(n).map_or("", |p| p.net.as_str());
         let reference = self
             .board
             .components_of(ComponentKind::Zener)
@@ -1975,7 +2054,11 @@ impl Simulation {
             "PHI0" | "PHI2" => LogicLevel::Low,
             "RESET" | "EXTRES" => self.reset_level(),
             "CASS_MOTOR_CTL" | "Q2_BASE" if self.cpu_port_high(&self.voltages()) => {
-                LogicLevel::High
+                if self.calls_tape_motor() {
+                    LogicLevel::Low
+                } else {
+                    LogicLevel::High
+                }
             }
             "CASS_MOTOR_CTL" | "Q2_BASE" => LogicLevel::Floating,
             // Pulled up by RP5 (and set high by the KERNAL); power LED via R5.
@@ -3730,6 +3813,49 @@ mod tests {
             assert_eq!(s.probe_logic("U6", 40).unwrap(), LogicLevel::High);
             assert_eq!(s.screen(), Screen::Ready);
         }
+    }
+
+    /// The datasette (#139): PLAY pulls the sense line, the KERNAL switches
+    /// the motor on, the tape's pulses reach /FLAG.
+    #[test]
+    fn the_tape_turns_when_play_is_down() {
+        let play = |faults| {
+            let mut s = sim(faults);
+            s.set_power(true);
+            s.settle();
+            s.connect_deck(crate::disk_tools::tape());
+            s.run(100_000);
+            let idle = s.deck().unwrap().position();
+            s.deck_mut().unwrap().set_play(true);
+            s.run(2_100_000); // the probe remembers a while
+            (s, idle)
+        };
+        let (mut s, idle) = play(vec![]);
+        assert_eq!(idle, 0.0);
+        assert!(s.deck().unwrap().turning());
+        assert_eq!(s.tape_motor(), TapeMotor::Ok);
+        assert!(dc(&s, "Q1", 1) > 5.0, "the motor has its supply");
+        assert_eq!(s.probe_logic("CN3", 6).unwrap(), LogicLevel::Low);
+        assert_eq!(s.probe_logic("CN3", 4).unwrap(), LogicLevel::Pulsing);
+        assert_eq!(s.probe_logic("U6", 24).unwrap(), LogicLevel::Low);
+        assert_eq!(s.screen(), Screen::Ready);
+        s.deck_mut().unwrap().set_play(false);
+        s.run(100_000);
+        assert_eq!(dc(&s, "Q1", 1), 0.0, "STOP: the motor is off again");
+        s.set_power(false);
+        assert!(!s.deck().unwrap().turning(), "it survives the power switch");
+        // No motor supply: the key goes down, nothing moves.
+        let open = |c: &str| {
+            vec![Fault::Open {
+                component: c.into(),
+            }]
+        };
+        let (s, _) = play(open("Q1"));
+        assert_eq!(s.deck().unwrap().position(), 0.0);
+        // The motor that never stops still needs PLAY to move the tape.
+        let (s, idle) = play(open("Q2"));
+        assert!(idle == 0.0 && s.deck().unwrap().turning());
+        assert_eq!(s.tape_motor(), TapeMotor::AlwaysOn);
     }
 
     #[test]

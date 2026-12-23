@@ -11,6 +11,7 @@ use c64_hw::firmware::Firmware;
 use c64_hw::hints::{self, Advice};
 use c64_hw::machine::{CYCLES_PER_FRAME, Cartridge};
 use c64_hw::save;
+use c64_hw::tape::Tape;
 use c64_hw::{Audio, CaseOutcome, Install, LogicLevel, Screen, Simulation, TapeMotor, builtin};
 use godot::prelude::*;
 
@@ -35,6 +36,9 @@ pub struct RepairBench {
     /// the drive is plugged in, the disk is in there.
     #[init(val = disk_tools::disk())]
     disk: Disk,
+    /// The cassette for the datasette, in the same way.
+    #[init(val = disk_tools::tape())]
+    tape: Tape,
     #[init(val = DocIndex::builtin())]
     docs: DocIndex,
     base: Base<RefCounted>,
@@ -759,6 +763,68 @@ impl RepairBench {
         self.disk = disk.clone();
         if let Some(s) = self.sim.as_mut() {
             s.insert_disk(Some(disk));
+        }
+        GString::new()
+    }
+
+    /// Plug the datasette into the cassette port or pull it out. "" or the
+    /// reason.
+    #[func]
+    fn connect_deck(&mut self, on: bool) -> GString {
+        let Some(s) = self.sim.as_mut() else {
+            return GString::from("no case loaded");
+        };
+        if on {
+            s.connect_deck(self.tape.clone());
+            self.charge("Plug in the datasette", effort::COST_CARTRIDGE);
+        } else {
+            s.disconnect_deck();
+        }
+        GString::new()
+    }
+
+    /// Press a key of the datasette: "play", "stop" or "rewind".
+    #[func]
+    fn deck_key(&mut self, key: GString) {
+        let Some(d) = self.sim.as_mut().and_then(Simulation::deck_mut) else {
+            return;
+        };
+        match key.to_string().as_str() {
+            "play" => d.set_play(true),
+            "rewind" => d.rewind(),
+            _ => d.set_play(false),
+        }
+    }
+
+    /// The datasette: connected, play (the key is down), turning, position
+    /// (0 to 1), tape (its name), seconds (playing time).
+    #[func]
+    fn deck_state(&self) -> VarDictionary {
+        let mut d = VarDictionary::new();
+        let deck = self.sim.as_ref().and_then(Simulation::deck);
+        d.set("connected", deck.is_some());
+        d.set("play", deck.is_some_and(|x| x.play()));
+        d.set("turning", deck.is_some_and(|x| x.turning()));
+        d.set("position", deck.map_or(0.0, |x| x.position()));
+        d.set("tape", &GString::from(self.tape.name.as_str()));
+        d.set("seconds", self.tape.seconds());
+        d
+    }
+
+    /// The player's own .tap image; no data brings our cassette back. "" or
+    /// the reason, then the cassette stays.
+    #[func]
+    fn set_own_tape(&mut self, name: GString, data: PackedByteArray) -> GString {
+        self.tape = if data.is_empty() {
+            disk_tools::tape()
+        } else {
+            match Tape::from_file(&name.to_string(), data.as_slice()) {
+                Ok(t) => t,
+                Err(e) => return GString::from(e.as_str()),
+            }
+        };
+        if let Some(d) = self.sim.as_mut().and_then(Simulation::deck_mut) {
+            d.insert(self.tape.clone());
         }
         GString::new()
     }

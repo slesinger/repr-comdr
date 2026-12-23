@@ -131,8 +131,8 @@ impl Simulation {
         };
         Some(match net {
             // Pull-ups on the board (RP3-RP6), nothing pulling.
-            "IRQ" | "GAME" | "EXROM" | "DMA" | "CASS_SENSE" | "CASS_READ" | "CNT1" | "SP1"
-            | "CNT2" | "SP2" | "FLAG2" => High,
+            "IRQ" | "GAME" | "EXROM" | "DMA" | "CASS_READ" | "CNT1" | "SP1" | "CNT2" | "SP2"
+            | "FLAG2" => High,
             "NMI" => pulled_up(self.logic_driver("NMI", || inverted("NMI_DRV"))),
             "NMI_DRV" => when(self.pla_ok(), self.net_level("RESTORE"), Floating),
             // R17 and C59; the key pulls it down (the machine knows).
@@ -140,6 +140,10 @@ impl Simulation {
             "RESTORE" => self
                 .logic_driver("RESTORE", || inverted("RESTORE_RC"))
                 .unwrap_or(Floating),
+            "CASS_SENSE" => {
+                let down = self.deck().is_some_and(|d| d.play()) && !self.tape_lost("CASS_SENSE");
+                when(down, Low, High)
+            }
             "ATN" => High,
             // The joystick button line, through L3.
             "LP" => self.net_level("CIA1_PB4"),

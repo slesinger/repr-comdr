@@ -1178,6 +1178,7 @@ func _initialize() -> void:
 	scene._show_drive()
 	check(not lamp.emission_enabled and green.emission_enabled, "self test over: red light off")
 	check(scene.bench.drive_state().status.begins_with("73"), scene.bench.drive_state().status)
+	_datasette_tests(scene)
 	scene._load_case("001_dead_pla")
 	check(not scene.bench.drive_state().connected and not green.emission_enabled, "a new job starts unplugged")
 	st.set_path("disk", save.call("test_disk.d64", fake_basic))
@@ -1780,6 +1781,37 @@ func _modulator_tests(scene: Node) -> void:
 
 
 ## #134: modern parts in the places of the old ones.
+## The 1530 (#139): the plug, PLAY, the turning tape, the player's own .tap.
+func _datasette_tests(scene: Node) -> void:
+	var deck: Node3D = scene.datasette
+	scene._load_case("004_char_rom")
+	check(not scene.bench.deck_state().connected, "a new job starts without the datasette")
+	scene._use_instrument("datasette_cable")
+	check(scene.bench.deck_state().connected, "the cable plugs it in")
+	scene.bench.set_power(true)
+	var plug: Vector3 = deck.get_node("Cable").get_child(0).global_position
+	check(plug.distance_to(scene.component_nodes.CN3.global_position) < 0.03, "the plug sits on CN3")
+	var key_up: float = deck.get_node("PLAY").position.y
+	scene._on_deck_key("play")
+	check(deck.get_node("PLAY").position.y < key_up, "PLAY stays down")
+	var before: float = deck.get_node("SpoolR").rotation.y
+	for i in 200:
+		scene.bench.run_frame()
+	scene._show_deck(2.0)
+	var s: Dictionary = scene.bench.deck_state()
+	check(s.turning and s.position > 0.0 and deck.get_node("SpoolR").rotation.y > before, "the tape turns")
+	scene._on_deck_key("rewind")
+	s = scene.bench.deck_state()
+	check(not s.play and s.position == 0.0, "rewound")
+	var tap := "C64-TAPE-RAW".to_ascii_buffer()
+	tap.append_array(PackedByteArray([1, 0, 0, 0, 2, 0, 0, 0, 0x30, 0x42]))
+	check(scene.bench.set_own_tape("mine.tap", tap) == "" and scene.bench.deck_state().tape == "mine.tap", "own .tap")
+	check(scene.bench.set_own_tape("x", PackedByteArray([1, 2, 3])) != "", "not a tape")
+	check(scene.bench.set_own_tape("", PackedByteArray()) == "", "our cassette again")
+	scene._use_instrument("datasette_cable")
+	check(not scene.bench.deck_state().connected, "unplugged")
+
+
 func _alternative_tests(scene: Node) -> void:
 	scene._load_case("066_snow_with_music")
 	var labels := func() -> Array: return scene.ui.menu.items.map(func(i: Dictionary) -> String: return i.label)

@@ -91,6 +91,7 @@ const RomSettings = preload("res://scripts/rom_settings.gd")
 const Cartridges = preload("res://scripts/cartridges.gd")
 const CartridgeDialog = preload("res://scripts/cartridge_dialog.gd")
 const Floppy = preload("res://scripts/floppy.gd")
+const Datasette = preload("res://scripts/datasette.gd")
 const Keyboard = preload("res://scripts/keyboard.gd")
 const C64Case = preload("res://scripts/c64c_case.gd")
 const Workspace = preload("res://scripts/workspace.gd")
@@ -587,6 +588,7 @@ func _on_flip(on: bool) -> void:
 	_place_probes()
 	_place_leads()
 	_place_drive_cable()
+	_place_deck_cable()
 	_place_keyboard_cable()
 	_place_power_cable()
 
@@ -1489,6 +1491,8 @@ func _show_job(hidden: bool) -> void:
 	_build_board()
 	_place_drive_cable()
 	_show_drive()
+	_place_deck_cable()
+	_show_deck(0.0)
 	_select("")
 	_refresh()
 
@@ -2191,6 +2195,7 @@ func _process(delta: float) -> void:
 			_meter_tick()
 		if n > 0:
 			_show_drive()
+			_show_deck(n * EMU_FRAME)
 		_glance_t += n * EMU_FRAME
 		if _glance_t >= 1.0:
 			_glance_t = 0.0
@@ -2535,6 +2540,7 @@ func _item_node(name: String) -> Node3D:
 	match name:
 		"tv": return tv_node
 		"drive": return floppy
+		"datasette": return datasette
 		"case": return case_lower
 		"screws": return case_screws
 		"PSU", "KB1": return component_nodes[name].get_parent()
@@ -2545,7 +2551,7 @@ func _item_node(name: String) -> Node3D:
 func _item_of(hit: Dictionary) -> String:
 	var name: String = hit.get("instrument", "")
 	var d: String = hit.get("d", "")
-	if name == "drive_cable":
+	if name in ["drive_cable", "datasette_cable"]:
 		return ""
 	if hit.get("table", false):
 		return "part:" + d
@@ -2629,6 +2635,8 @@ func _put_item(name: String, at: Vector3) -> void:
 			_place_power_cable()
 		"drive":
 			_place_drive_cable()
+		"datasette":
+			_place_deck_cable()
 		"scope":
 			_place_probes()
 
@@ -2744,6 +2752,10 @@ func _on_roms_changed() -> void:
 	if s.data.disk != _own_disk:  # else what was saved on it would be lost
 		_own_disk = s.data.disk
 		problems.append(bench.set_own_disk(_own_disk))
+	if s.data.tape != _own_tape:  # else the cassette would be rewound
+		_own_tape = s.data.tape
+		problems.append(bench.set_own_tape(s.paths.tape.get_file(), _own_tape))
+		_show_deck(0.0)
 	s.show_result(problems, bench.has_basic(), bench.is_powered())
 
 
@@ -2924,6 +2936,8 @@ func _part_menu(pos: Vector2, d: String) -> void:
 			_on_lid.bind(not open), live if live != "" or not board_flipped else "Turn the board over first."))
 	if d == "CN4":
 		items.append(_drive_item())
+	if d == "CN3":
+		items.append(_deck_item())
 	if d == "CN6":
 		items.append_array(_freezer_items())
 		if bench.has_cart():
@@ -3550,6 +3564,8 @@ const INSTRUMENT_TIPS := {
 	"screws": "Screws of the case",
 	"drive": "1541-II disk drive",
 	"case": "C64C case: click to put it on or take it off",
+	"datasette": "1530 datasette: click for its keys",
+	"datasette_cable": "Cable of the datasette: click to plug it into the C64",
 	"drive_cable": "Serial cable of the disk drive: click to plug it into the C64",
 	"magnifier": "Magnifier: click to pick it up, then click parts",
 	"thermal": "Thermal camera: click to look through it",
@@ -3604,6 +3620,9 @@ func _build_instruments() -> void:
 	floppy = Floppy.build()
 	floppy.position = DRIVE_POS
 	add_child(floppy)
+	datasette = Datasette.build()
+	datasette.position = DECK_POS
+	add_child(datasette)
 	var face := MeterFace.new()
 	ui.meter_top = face
 	instruments.meter = Instruments.meter(_instrument_view("meter", face, MeterFace.FACE))
@@ -3625,7 +3644,7 @@ func _build_instruments() -> void:
 	for name in instruments:
 		add_child(instruments[name])
 		item_home[name] = instruments[name].position
-	item_home.merge({"tv": TV_POS, "drive": DRIVE_POS, "case": CASE_OFF, "screws": SCREWS_POS})
+	item_home.merge({"tv": TV_POS, "drive": DRIVE_POS, "datasette": DECK_POS, "case": CASE_OFF, "screws": SCREWS_POS})
 
 
 ## A control drawn into a texture for a screen in the scene.
@@ -3708,6 +3727,10 @@ func _use_instrument(name: String) -> void:
 			_show_menu(get_viewport().get_mouse_position(), "C64C case", only)
 		"drive_cable":
 			_on_drive(not bench.drive_state().connected)
+		"datasette":
+			_deck_menu(get_viewport().get_mouse_position())
+		"datasette_cable":
+			_on_deck(not bench.deck_state().connected)
 		_:
 			_tool_state(name).button_pressed = true
 
@@ -3764,6 +3787,70 @@ func _place_drive_cable() -> void:
 	if bench.drive_state().connected and component_nodes.has("CN4"):
 		port = component_nodes.CN4.global_transform
 	Floppy.lay_cable(floppy, port)
+
+
+# The 1530 (#139) stands behind the disk drive. PLAY and the computer turn the
+# tape together: the KERNAL sees the key and switches the motor on.
+const DECK_POS := Vector3(-0.53, 0.04, -0.3)
+var datasette: Node3D
+var _own_tape := PackedByteArray()  # the .tap from the settings, as last read
+
+
+func _on_deck(on: bool) -> void:
+	var problem: String = bench.connect_deck(on)
+	if problem != "":
+		ui.log.text = problem
+	elif not on:
+		ui.log.text = "The datasette is unplugged."
+	elif bench.has_basic():
+		ui.log.text = "The datasette is plugged in. Type LOAD and press RETURN, then PLAY on the datasette."
+	else:
+		ui.log.text = "The datasette is plugged in. PLAY should turn the tape. LOAD needs a real BASIC: choose your ROM images in Settings."
+	_place_deck_cable()
+	_show_deck(0.0)
+	_refresh_effort()
+
+
+## Actions on the datasette, also from the cassette port it plugs into.
+func _deck_item() -> Dictionary:
+	if bench.deck_state().connected:
+		return RadialMenu.item("Unplug the datasette", -1, "Pull its plug off the cassette port.", _on_deck.bind(false))
+	return RadialMenu.item("Plug in the datasette", costs.get("cartridge", 1),
+		"Its plug goes onto the cassette port.", _on_deck.bind(true))
+
+
+func _deck_menu(pos: Vector2) -> void:
+	var s: Dictionary = bench.deck_state()
+	var items: Array[Dictionary] = [_deck_item()]
+	if s.connected:
+		if s.play:
+			items.append(RadialMenu.item("Stop", -1, "Let the PLAY key up.", _on_deck_key.bind("stop")))
+		else:
+			items.append(RadialMenu.item("Play", -1, "The tape turns when the computer switches the motor on.",
+				_on_deck_key.bind("play")))
+		items.append(RadialMenu.item("Rewind", -1, "Back to the start of the tape.", _on_deck_key.bind("rewind")))
+	items.append(RadialMenu.item("Other cassette", -1, "Choose a .tap image in the settings.",
+		func() -> void: ui.settings.visible = true))
+	var at := int(s.position * s.seconds)
+	_show_menu(pos, "1530 datasette\n%s, %d:%02d of %d:%02d" % [s.tape, at / 60, at % 60,
+		int(s.seconds) / 60, int(s.seconds) % 60], items)
+
+
+func _on_deck_key(key: String) -> void:
+	bench.deck_key(key)
+	_show_deck(0.0)
+
+
+func _show_deck(delta: float) -> void:
+	Datasette.show_state(datasette, bench.deck_state(), delta)
+
+
+## The plug sits on the edge of the board or lies by the datasette.
+func _place_deck_cable() -> void:
+	var port: Variant = null
+	if bench.deck_state().connected and component_nodes.has("CN3"):
+		port = component_nodes.CN3.global_transform.orthonormalized()
+	Datasette.lay_cable(datasette, port)
 
 
 ## The on/off state of a hand tool.

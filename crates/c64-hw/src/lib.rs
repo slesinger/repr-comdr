@@ -38,6 +38,7 @@ pub mod pla;
 pub mod save;
 pub mod sid;
 pub mod sim;
+pub mod tape;
 mod vic;
 
 pub use board::{Board, ComponentDef, ComponentKind, PinDef};

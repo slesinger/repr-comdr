@@ -29,6 +29,7 @@ use crate::firmware::Firmware;
 use crate::pla::{self, Lines, Target};
 use crate::sid::{Sid, output::Output as SidOutput};
 use crate::sim::LogicLevel;
+use crate::tape::Datasette;
 use crate::vic::{Vic, VicMem};
 
 mod trace;
@@ -160,6 +161,12 @@ pub struct Wiring {
     /// The open collector drivers between CIA 2 and the serial bus work
     /// (U22 on 250469); without them the C64 cannot pull any line low.
     pub serial: bool,
+    /// The cassette port (CN3): the motor gets its supply when the program
+    /// asks for it, always or never; the sense and read contacts reach the
+    /// board.
+    pub tape_motor: crate::sim::TapeMotor,
+    pub tape_sense: bool,
+    pub tape_read: bool,
 }
 
 impl Wiring {
@@ -184,6 +191,9 @@ impl Wiring {
             sid_filter: [crate::sid::FilterCap::NOMINAL; 2],
             sid_model: crate::sid::Model::default(),
             serial: true,
+            tape_motor: crate::sim::TapeMotor::Ok,
+            tape_sense: true,
+            tape_read: true,
         }
     }
 }
@@ -600,6 +610,8 @@ pub struct C64Bus {
     cia2: Cia,
     /// The disk drive on the serial bus, if its cable is plugged in.
     drive: Option<Drive>,
+    /// The datasette on the cassette port.
+    deck: Option<Datasette>,
     port_ddr: u8,
     port_data: u8,
     /// Last byte on the data bus: what a read of an undriven bus returns.
@@ -678,6 +690,32 @@ impl C64Bus {
         }
     }
 
+    /// A key of the datasette pulls the sense line low.
+    fn tape_sensed(&self) -> bool {
+        self.wiring.tape_sense && self.deck.as_ref().is_some_and(Datasette::play)
+    }
+
+    /// The program holds the 6510's port bit P5 low: motor on.
+    fn calls_tape_motor(&self) -> bool {
+        self.port_ddr & !self.port_data & 0x20 != 0
+    }
+
+    /// The tape moves on; a falling edge sets CIA 1's /FLAG interrupt.
+    fn play_tape(&mut self, cycles: u64) {
+        use crate::sim::TapeMotor::*;
+        let motor = match self.wiring.tape_motor {
+            Ok => self.calls_tape_motor(),
+            AlwaysOn => true,
+            Dead => false,
+        };
+        if let Some(d) = &mut self.deck
+            && d.step(cycles, motor)
+            && self.wiring.tape_read
+        {
+            self.cia1.flags |= 0x10;
+        }
+    }
+
     fn drive_pulls(&self) -> Pulls {
         self.drive.as_ref().map(Drive::pulls).unwrap_or_default()
     }
@@ -703,6 +741,7 @@ impl C64Bus {
             cia1: Cia::default(),
             cia2: Cia::default(),
             drive: None,
+            deck: None,
             port_ddr: 0,
             port_data: 0,
             open_bus: 0xFF,
@@ -1182,10 +1221,12 @@ impl C64Bus {
         let (val, driven) = match addr {
             0x0000 => (self.port_ddr, 0xFF),
             0x0001 => {
-                // Pins set as inputs: bit 4 (cassette sense) pulled up,
-                // others reflect the pull-ups on the board.
+                // Pins set as inputs: bit 4 (cassette sense) pulled up
+                // unless PLAY is down, others reflect the pull-ups on the
+                // board.
+                let pins = if self.tape_sensed() { 0xCF } else { 0xDF };
                 (
-                    (self.port_data & self.port_ddr) | (!self.port_ddr & 0xDF),
+                    (self.port_data & self.port_ddr) | (!self.port_ddr & pins),
                     0xFF,
                 )
             }
@@ -1353,6 +1394,7 @@ impl Machine {
             if let Some(d) = &mut bus.drive {
                 d.step(self.cpu.cycles - before, pulls);
             }
+            bus.play_tape(self.cpu.cycles - before);
             bus.sample_lines(self.cpu.cycles);
             if self.cpu.cycles - self.frame_start >= CYCLES_PER_FRAME {
                 self.frame_start += CYCLES_PER_FRAME;
@@ -1483,6 +1525,20 @@ impl Machine {
 
     pub fn drive(&self) -> Option<&Drive> {
         self.cpu.memory.drive.as_ref()
+    }
+
+    /// The datasette on the cassette port: plug it in, pull it out, look.
+    pub fn deck_mut(&mut self) -> &mut Option<Datasette> {
+        &mut self.cpu.memory.deck
+    }
+
+    pub fn deck(&self) -> Option<&Datasette> {
+        self.cpu.memory.deck.as_ref()
+    }
+
+    /// The program wants the datasette's motor on.
+    pub fn calls_tape_motor(&self) -> bool {
+        self.cpu.memory.calls_tape_motor()
     }
 
     /// Hold or let go of RESTORE.
@@ -1869,6 +1925,40 @@ mod tests {
             w.cpu_data_stuck = (0xFF, fill);
             let mut m = diag(w);
             m.run(20_000);
+        }
+    }
+
+    /// Every pulse on the tape is one /FLAG interrupt request of CIA 1.
+    #[test]
+    fn tape_pulses_reach_the_flag_pin() {
+        #[rustfmt::skip]
+        let prg = [
+            0x00, 0xC0,             // * = $C000
+            0x78,                   // sei
+            0xA9, 0x17, 0x85, 0x01, // motor on
+            0xAD, 0x0D, 0xDC,       // wait: lda $DC0D
+            0x29, 0x10,             // and #$10
+            0xF0, 0xF9,             // beq wait
+            0xE6, 0x02,             // inc $02
+            0xD0, 0xF5,             // bne wait
+            0xE6, 0x03,             // inc $03
+            0x4C, 0x05, 0xC0,       // jmp wait
+        ];
+        for (read, expected) in [(true, 1000), (false, 0)] {
+            let wiring = Wiring {
+                tape_read: read,
+                ..Wiring::healthy()
+            };
+            let mut m = Machine::new(wiring, None);
+            m.run_frames(100);
+            let mut deck = Datasette::new(crate::disk_tools::tape());
+            deck.set_play(true);
+            *m.deck_mut() = Some(deck);
+            m.ram_mut()[2..4].fill(0);
+            m.start_program(&prg, 0xC000);
+            m.run(384 * 1000 + 100);
+            let count = u16::from_le_bytes([m.ram(2), m.ram(3)]);
+            assert_eq!(count, expected);
         }
     }
 
