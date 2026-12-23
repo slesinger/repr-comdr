@@ -1,4 +1,4 @@
-# Web version for hondani.com/repr-cmdr (docs/hosting.md). Run by hand from the
+# Web version for hondani.com/repr-comdr (docs/hosting.md). Run by hand from the
 # Actions tab, or by a tag v*. The built game replaces the content of the branch
 # web-dist; the website (repository slesinger/doom, hosted on Vercel) downloads
 # that branch whenever it is deployed.
