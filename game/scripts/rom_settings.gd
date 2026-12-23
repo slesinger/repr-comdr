@@ -6,6 +6,7 @@ extends PanelContainer
 
 signal changed
 signal workspace_reset
+signal carts_changed(problem: String)  # folder or files; or why not
 
 const Cartridges = preload("res://scripts/cartridges.gd")
 
@@ -84,10 +85,10 @@ func _init() -> void:
 	_cart_name.mouse_filter = Control.MOUSE_FILTER_STOP
 	_cart_note = _text(carts, "", DIM, 12)
 	if OS.has_feature("web"):
-		_button(grid, "Add…", _choose.bind(CARTS))
+		_button(grid, "Add…", choose_carts)
 		_button(grid, "Clear", clear_web_carts)
 	else:
-		_button(grid, "Folder…", _choose.bind(CARTS))
+		_button(grid, "Folder…", choose_carts)
 		_button(grid, "Default", func() -> void: set_cart_dir(""))
 	visibility_changed.connect(show_carts)
 	_result = _text(box, "", DIM)
@@ -136,6 +137,7 @@ func set_cart_dir(dir: String) -> void:
 	cfg.set_value("cartridges", "folder", dir)
 	cfg.save(_file)
 	show_carts()
+	carts_changed.emit("")
 
 
 func show_carts() -> void:
@@ -219,13 +221,11 @@ func _choose_in_browser() -> void:
 ## A file from the browser for the slot being chosen.
 func web_file(file_name: String, size: int, base64: String) -> void:
 	if size > MAX_FILE:
-		_result.text = "%s is too big." % file_name
-		_result.add_theme_color_override("font_color", BAD)
+		_refuse("%s is too big." % file_name)
 		return
 	var carts := _picking == CARTS
 	if carts and file_name.get_extension().to_lower() != "crt":
-		_result.text = "%s is not a .crt file." % file_name
-		_result.add_theme_color_override("font_color", BAD)
+		_refuse("%s is not a .crt file." % file_name)
 		return
 	var folder := Cartridges.WEB_DIR if carts else "user://roms/" + _picking
 	DirAccess.make_dir_recursive_absolute(folder)
@@ -239,8 +239,21 @@ func web_file(file_name: String, size: int, base64: String) -> void:
 		f.close()
 	if carts:
 		show_carts()
+		carts_changed.emit("")
 	else:
 		set_path(_picking, path)
+
+
+func _refuse(problem: String) -> void:
+	_result.text = problem
+	_result.add_theme_color_override("font_color", BAD)
+	if _picking == CARTS:
+		carts_changed.emit(problem)
+
+
+## Ask for the folder with cartridges, in a browser for a file to add.
+func choose_carts() -> void:
+	_choose(CARTS)
 
 
 func _choose(slot: String) -> void:

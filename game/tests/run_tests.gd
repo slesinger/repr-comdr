@@ -1389,9 +1389,11 @@ func _cartridge_tests(scene: Node, st: Node, rom: PackedByteArray) -> void:
 	var dir := ProjectSettings.globalize_path("user://test_carts")
 	DirAccess.make_dir_recursive_absolute(dir)
 	st.set_cart_dir(dir)
-	scene._cart_menu(at)
-	check(labels.call() == ["Diag cart", "SID test cart", "Add files"], "empty folder: %s" % [labels.call()])
-	menu.close()
+	var dialog: Control = scene.ui.cart_dialog
+	scene._choose_cart()
+	check(dialog.visible and dialog.names() == ["Diag cart", "SID test cart"] and dialog.note().contains("No .crt"),
+		"empty folder: %s" % [dialog.names()])
+	dialog.hide()
 	# Magic Desk with two banks, and one of a kind the game does not know.
 	var crt := func(type: int) -> PackedByteArray:
 		var d := "C64 CARTRIDGE   ".to_ascii_buffer()
@@ -1410,25 +1412,57 @@ func _cartridge_tests(scene: Node, st: Node, rom: PackedByteArray) -> void:
 		var f := FileAccess.open(dir.path_join(n), FileAccess.WRITE)
 		f.store_buffer(crt.call(1 if n == "Freezer.crt" else 19))
 		f.close()
+	DirAccess.make_dir_recursive_absolute(dir.path_join("Tools"))
+	DirAccess.copy_absolute(dir.path_join("Game 1.crt"), dir.path_join("Tools/Inner.crt"))
 	st.show_carts()
 	check(st._cart_note.text.begins_with("9 .crt"), "Settings count the files: " + st._cart_note.text)
 	scene._part_menu(at, "CN6")
 	menu.choose(labels.call().find("Plug in a cartridge"))
-	check(menu.visible and labels.call()[0] == "Freezer" and labels.call()[6] == "More…", "first page: %s" % [labels.call()])
-	menu.choose(0)
-	check(scene.bench.cart_kind() == "" and scene.ui.log.text.contains("freezer"), scene.ui.log.text)
-	scene._cart_menu(at)
-	menu.choose(6)
-	check(labels.call()[2] == "Magic Desk game", "second page: %s" % [labels.call()])
-	menu.choose(2)
-	check(scene.bench.cart_kind() == "own" and scene.bench.cart_name() == "Magic_Desk-game.CRT", scene.ui.log.text)
+	check(dialog.visible and dialog.names().slice(0, 5) == ["Diag cart", "SID test cart", "Tools", "Freezer.crt", "Game 0.crt"]
+		and dialog.names().size() == 12, "the dialog lists folders and files: %s" % [dialog.names()])
+	dialog.select_name("Freezer.crt")
+	check(dialog.tree.get_selected().get_text(1).begins_with("Freezer"), "type: " + dialog.tree.get_selected().get_text(1))
+	dialog.confirm()
+	check(scene.bench.cart_kind() == "" and dialog.visible and dialog.note().contains("freezer"), "refused: " + dialog.note())
+	# Its search takes the keys, not the C64; Escape closes it.
+	scene.ui.type_toggle.button_pressed = true
+	check(not scene._typing(), "no typing on the C64 behind the dialog")
+	var esc := InputEventKey.new()
+	esc.keycode = KEY_ESCAPE
+	esc.pressed = true
+	scene._input(esc)
+	check(not dialog.visible and scene._typing(), "Escape closes only the dialog")
+	scene.ui.type_toggle.button_pressed = false
+	scene._choose_cart()
+	dialog.select_name("Tools")
+	dialog.confirm()
+	check(dialog.names() == ["Inner.crt"], "in the folder: %s" % [dialog.names()])
+	dialog.go_up()
+	check(dialog.tree.get_selected().get_text(0) == "Tools", "back up, on the folder it came from")
+	dialog.filter.text = "magic"
+	dialog.refresh()
+	check(dialog.names() == ["Magic_Desk-game.CRT"], "search: %s" % [dialog.names()])
+	scene.ui.power.button_pressed = true
+	scene._choose_cart()
+	dialog.select_name("Magic_Desk-game.CRT")
+	dialog.confirm()
+	check(dialog.plug.disabled and not scene.bench.has_cart(), "not while the machine is on: " + dialog.note())
+	scene.ui.power.button_pressed = false
+	scene._choose_cart()
+	dialog.select_name("Magic_Desk-game.CRT")
+	dialog.confirm()
+	check(not dialog.visible and scene.bench.cart_kind() == "own" and scene.bench.cart_name() == "Magic_Desk-game.CRT",
+		scene.ui.log.text)
 	check(scene.ui.own_cart.button_pressed, "the tools panel shows it")
 	scene._part_menu(at, "CN6")
 	menu.choose(labels.call().find("Pull the cartridge"))
 	check(not scene.bench.has_cart(), "pulled out")
 	scene.ui.own_cart.button_pressed = true
-	check(menu.visible and not scene.ui.own_cart.button_pressed, "the panel's button asks which one")
-	menu.close()
+	check(dialog.visible and not scene.ui.own_cart.button_pressed, "the panel's button asks which one")
+	dialog.select_name("Diag cart")
+	dialog.confirm()
+	check(not dialog.visible and scene.bench.cart_kind() == "diag", "our own cartridge from the dialog")
+	scene.ui.cart.button_pressed = false
 	var again: Node = load("res://scripts/rom_settings.gd").new()
 	again.load_from(scene.settings_path)
 	check(again.carts_folder() == dir, "the folder is remembered")
@@ -1441,6 +1475,8 @@ func _cartridge_tests(scene: Node, st: Node, rom: PackedByteArray) -> void:
 		"beside the game, on a Mac beside the .app")
 	for n: String in names:
 		DirAccess.remove_absolute(dir.path_join(n))
+	DirAccess.remove_absolute(dir.path_join("Tools/Inner.crt"))
+	DirAccess.remove_absolute(dir.path_join("Tools"))
 	st._picking = st.CARTS
 	st.web_file("web game.crt", rom.size(), Marshalls.raw_to_base64(rom))
 	check(scene.Cartridges.list(scene.Cartridges.WEB_DIR) == ["web game.crt"], "a cartridge added in the browser")

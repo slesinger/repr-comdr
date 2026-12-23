@@ -115,7 +115,9 @@ cokoli). Vyhodnocení opravy běží vždy s naším firmwarem. Klávesy
 PC převádí `c64_keys.gd` podle napsaného znaku.
 
 **Cartridge hráče (#119, #120).** Menu konektoru CN6 (nebo tlačítko „Own cart“)
-nabídne soubory `.crt` ze složky `cartridges` vedle hry (na Macu vedle `.app`,
+otevře dialog (`game/scripts/cartridge_dialog.gd`): seznam jako při otevírání
+souboru, s podsložkami, hledáním, druhem cartridge a našimi dvěma testovacími.
+Bere soubory `.crt` ze složky `cartridges` vedle hry (na Macu vedle `.app`,
 ze zdrojáků `game/cartridges`, na webu soubory přidané v Settings a uložené v
 prohlížeči); v Settings jde vybrat jiná složka (`game/scripts/cartridges.gd`).
 Přepínání bank je v `cartridge.rs`: `Mapper` = druh desky, `CartPort` = živý
