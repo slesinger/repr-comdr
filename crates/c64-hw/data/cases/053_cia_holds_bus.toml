@@ -1,0 +1,34 @@
+id = "053_cia_holds_bus"
+board = "250469"
+title = "Everything looks guilty"
+customer = "Black screen, and the test cartridge is black as well. It happened when I pulled my home-made relay box out of the wide port at the back while it was running."
+difficulty = 4
+# CIA 2 holds data line D2 low for the whole machine.
+faults = [ { kind = "stuck_pin", component = "U2", pin = 31, level = "low" } ]
+background = """
+The home-made box on the user port killed CIA 2, and its data pin D2 now holds
+the bus line D2 at ground. The CPU, both ROMs, the RAM, the VIC-II and the SID
+all share that line, so nothing works, not even a cartridge. The probe shows
+which line, not which chip. The story does: the user port belongs to CIA 2.
+Take U2 out and the bus comes back to life. The pin is made up for the game.
+"""
+sources = [
+  "https://ist.uwaterloo.ca/~schepers/MJK/blackscreen.html (replace CIAs, SID and CPU one after another)",
+  "https://blog.retroleum.co.uk/electronics-articles/commodore-64-breadbin-common-faults/ (black screen: removing the SID and the CIAs helps to isolate the fault)",
+  "https://www.zimmers.net/anonftp/pub/cbm/documents/chipdata/6526.zip (6526 pin 31 = DB2)",
+]
+
+# What Petr says when the player calls him, in the order of the repair (see hints.rs).
+[[hints]]
+to = "U2"
+done = ["U6 pin 35", "U2 pin 31"]
+say = "Even the cartridge is black, so the bus is blocked. Go along the data lines, U6 pins 30 to 37, with the logic probe."
+
+[[hints]]
+to = "U2"
+done = ["Desolder U2", "Remove U2"]
+say = "D2 is dead low. Any chip on the bus can do that. Which one has a wire to the port where it happened? Take that one out and look at the line again."
+
+[[hints]]
+to = "U2"
+say = "The user port belongs to CIA 2, and without it the line moves again. Replace U2."

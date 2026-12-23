@@ -432,6 +432,18 @@ Test hlídá, že každý díl desky 250469 má aspoň jeden odkaz.
 - Případ 008: zkrat uvnitř CIA U1 (VCC–GND) → zdroj na limitu 1,5 A, +5 V
   spadne na ~2 V, LED sotva svítí, žádný signál; U1 pálí, ostatní čipy
   studené. Typický druh závady, ne jedna konkrétní oprava.
+- Případy 022–060 (39 zakázek) vycházejí z opravářských deníků, fór a
+  servisních návodů; každý má v `sources` odkaz a v `background` přiznává, co
+  je podle skutečné opravy a co vymyšlené. Pokrývají vypínač, zdroj, každý
+  velký čip, reset, napájení SID, zvukovou cestu, matici klávesnice, sériový
+  port, motor kazety a chyby po cizím pájení. Na úrovni Wizard se závady
+  schovávají jedna za druhou (056–060). `tests/case_stories.rs` hlídá, že stroj
+  ukazuje to, co říká zákazník, a že měření z Petrových rad vedou k závadě.
+- Příznaky „Disk drive“ (`Simulation::disk_ok`: CIA 2, 7406 U22, piny PA3–PA7
+  a kontakty CN4) a „Tape motor“ (`tape_motor`: Q1, Q2, CR1, R1, R3 a 9V
+  UNREG) platí jen v READY. Přerušený R9 umlčí zvuk mezi SID a Q3. Ochranné
+  diody sériového portu (CR9, CR11–CR17) deska zatím nemá, i když v denících
+  patří k častým závadám. Závady závislé na teplotě také chybí.
 - Kondenzátory (druh `capacitor`, piny `+`/`-`, parametry `uf`, `v_rated`):
   C63 (filtr 9V UNREG), C45 (čerpací) a C66 (zásobník) nábojové pumpy, C43
   (reset, parametr `pullup_ohms` = RP3). Závady `dried` (zbývá `remaining`

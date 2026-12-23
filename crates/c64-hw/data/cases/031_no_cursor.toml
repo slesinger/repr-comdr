@@ -1,0 +1,33 @@
+id = "031_no_cursor"
+board = "250469"
+title = "READY, but it isn't"
+customer = "It starts and says READY. But there's no blinking cursor and it ignores every key. I even tried a different keyboard."
+difficulty = 2
+# CIA 1 is dead: no keyboard, no cursor.
+faults = [ { kind = "dead", component = "U1" } ]
+background = """
+CIA 1 scans the keyboard and gives the CPU the regular interrupt that blinks
+the cursor. When it is dead the start-up text appears and then nothing more
+happens: no cursor, no keys, no joysticks. Another keyboard cannot help. The
+no-cursor flowchart names CIA 1 as the first suspect.
+"""
+sources = [
+  "https://ist.uwaterloo.ca/~schepers/MJK/no_cursor.html (start-up text but no cursor: CIA 1)",
+  "https://www.commodore.ca/manuals/funet/cbm/documents/repair/troubleshooting-c64.txt (no cursor, no keyboard or joystick)",
+  "https://retrorepairsandrefurbs.com/2021/08/01/commodore-64-assy-250469-board-repairs/ (board #2: U1 failed)",
+]
+
+# What Petr says when the player calls him, in the order of the repair (see hints.rs).
+[[hints]]
+to = "U1"
+done = ["Plug repr-comdr diagnostic cartridge"]
+say = "The computer runs, it just does not listen. Plug in the diagnostic cartridge and look at the two CIA lines."
+
+[[hints]]
+to = "U1"
+done = ["U1 pin 20"]
+say = "CIA 1 is BAD. That is U1 beside the keyboard connector. See that it has its 5 V on pin 20."
+
+[[hints]]
+to = "U1"
+say = "It has power and does not answer. The keyboard, the cursor and the joysticks all hang on it. Replace U1."

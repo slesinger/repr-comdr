@@ -1,0 +1,34 @@
+id = "045_missing_address"
+board = "250469"
+title = "The CPU that can't count"
+customer = "Black screen. My neighbour is an electronics man, he says all voltages are good, the clock is good and the processor is running. He gave up."
+difficulty = 4
+# Address output A13 of the CPU is stuck low.
+faults = [ { kind = "stuck_pin", component = "U6", pin = 20, level = "low" } ]
+background = """
+The CPU runs, but its address output A13 is shorted low. It never reaches the
+upper half of any 16 KB block, so the start-up address at $FFFC is read from
+the wrong place and the machine gets lost at the first step. A cartridge does
+not help either. With the logic probe one address line stands still while its
+neighbours pulse, and no chip select for the KERNAL ever comes. The pin is
+made up for the game.
+"""
+sources = [
+  "https://breadbox64.com/c64-repair-logs/commodore64c/assy-250469-rev-3-1/ (black screen, faulty 8500 at U6)",
+  "https://www.commodore.ca/manuals/funet/cbm/documents/repair/troubleshooting-c64.txt (6510: blank screen, no border)",
+]
+
+# What Petr says when the player calls him, in the order of the repair (see hints.rs).
+[[hints]]
+to = "U6"
+done = ["Plug repr-comdr diagnostic cartridge"]
+say = "He is right so far. Try the diagnostic cartridge: if even that stays black, the fault is in the CPU, the bus or the PLA."
+
+[[hints]]
+to = "U6"
+done = ["U6 pin 20", "CN6 pin 30"]
+say = "Black too. The processor runs, but does it count right? Go along the address lines with the logic probe, U6 pins 7 to 23."
+
+[[hints]]
+to = "U6"
+say = "A13 on pin 20 never moves and all the others do. The CPU drives that line and can't. Replace U6."

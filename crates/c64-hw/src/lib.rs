@@ -39,7 +39,7 @@ mod vic;
 pub use board::{Board, ComponentDef, ComponentKind, PinDef};
 pub use case::{Case, CaseOutcome};
 pub use fault::Fault;
-pub use sim::{Audio, Install, LogicLevel, Reading, Screen, Simulation, Symptoms};
+pub use sim::{Audio, Install, LogicLevel, Reading, Screen, Simulation, Symptoms, TapeMotor};
 
 /// Built-in data compiled into the crate, so the game and WASM builds need no
 /// file system access. More boards/cases can be loaded at runtime from TOML.
@@ -70,6 +70,45 @@ pub mod builtin {
         include_str!("../data/cases/019_fuse_blows_again.toml"),
         include_str!("../data/cases/020_space_bar.toml"),
         include_str!("../data/cases/021_keyboard_wire.toml"),
+        include_str!("../data/cases/022_worn_switch.toml"),
+        include_str!("../data/cases/023_dead_brick.toml"),
+        include_str!("../data/cases/024_tired_keys.toml"),
+        include_str!("../data/cases/025_dead_cpu.toml"),
+        include_str!("../data/cases/026_dead_vic.toml"),
+        include_str!("../data/cases/027_dead_clock.toml"),
+        include_str!("../data/cases/028_dead_sid.toml"),
+        include_str!("../data/cases/029_dead_kernal.toml"),
+        include_str!("../data/cases/030_dram_low_nibble.toml"),
+        include_str!("../data/cases/031_no_cursor.toml"),
+        include_str!("../data/cases/032_dead_cia2.toml"),
+        include_str!("../data/cases/033_device_not_present.toml"),
+        include_str!("../data/cases/034_wrong_colours.toml"),
+        include_str!("../data/cases/035_row_one.toml"),
+        include_str!("../data/cases/036_killer_brick.toml"),
+        include_str!("../data/cases/037_shorted_zener.toml"),
+        include_str!("../data/cases/038_open_pass_transistor.toml"),
+        include_str!("../data/cases/039_shorted_bridge.toml"),
+        include_str!("../data/cases/040_tired_reset_cap.toml"),
+        include_str!("../data/cases/041_reset_held_low.toml"),
+        include_str!("../data/cases/042_sid_supply_leg.toml"),
+        include_str!("../data/cases/043_keyboard_locked.toml"),
+        include_str!("../data/cases/044_off_key.toml"),
+        include_str!("../data/cases/045_missing_address.toml"),
+        include_str!("../data/cases/046_rom_bit.toml"),
+        include_str!("../data/cases/047_wobbly_socket.toml"),
+        include_str!("../data/cases/048_searching_forever.toml"),
+        include_str!("../data/cases/049_runaway_tape.toml"),
+        include_str!("../data/cases/050_no_tape_motor.toml"),
+        include_str!("../data/cases/051_motor_reference.toml"),
+        include_str!("../data/cases/052_lost_in_ten_k.toml"),
+        include_str!("../data/cases/053_cia_holds_bus.toml"),
+        include_str!("../data/cases/054_letters_with_a_gap.toml"),
+        include_str!("../data/cases/055_small_part_big_short.toml"),
+        include_str!("../data/cases/056_three_layers.toml"),
+        include_str!("../data/cases/057_backwards_plug.toml"),
+        include_str!("../data/cases/058_both_rams_and_more.toml"),
+        include_str!("../data/cases/059_the_brick_did_it.toml"),
+        include_str!("../data/cases/060_botched_sockets.toml"),
     ];
 
     pub fn board(id: &str) -> Option<Board> {

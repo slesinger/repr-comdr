@@ -669,6 +669,10 @@ func _build_ui() -> void:
 	ui.sym_led = _label(sym, "")
 	_label(sym, "Keyboard")
 	ui.sym_kbd = _label(sym, "")
+	_label(sym, "Disk drive")
+	ui.sym_disk = _label(sym, "")
+	_label(sym, "Tape motor")
+	ui.sym_tape = _label(sym, "")
 
 	# 3. Selected part
 	var part := _section(v, "PART")
@@ -1847,6 +1851,12 @@ func _refresh() -> void:
 	var kbd: String = bench.keyboard()
 	ui.sym_kbd.text = {"ok": "ok", "dead_keys": "SOME KEYS DEAD", "off": "—"}.get(kbd, kbd)
 	_symptom_color(ui.sym_kbd, kbd == "ok", kbd == "dead_keys")
+	var disk: String = bench.disk()
+	ui.sym_disk.text = {"ok": "ok", "no_answer": "DEVICE NOT PRESENT", "off": "—"}.get(disk, disk)
+	_symptom_color(ui.sym_disk, disk == "ok", disk == "no_answer")
+	var tape: String = bench.tape()
+	ui.sym_tape.text = {"ok": "ok", "dead": "DOES NOT TURN", "always_on": "NEVER STOPS", "off": "—"}.get(tape, tape)
+	_symptom_color(ui.sym_tape, tape == "ok", tape in ["dead", "always_on"])
 	_refresh_effort()
 	var led_mat := _mat(Color(0.25, 0.02, 0.02))
 	if bench.power_led():
@@ -2701,6 +2711,8 @@ func _on_try_chip(d: String) -> void:
 	var sound: String = {"ok": "sound fine", "silent": "no sound", "filter": "thin sound, no filter",
 		"garbled": "wrong notes"}.get(r.audio, r.audio)
 	var keys: String = {"ok": ", keyboard fine", "dead_keys": ", some keys dead"}.get(r.keyboard, "")
+	if r.disk == "no_answer":
+		keys += ", disk drive not found"
 	ui.log.text = "The other C64 with this %s: %s, %s%s.\n%s" % [d, tv, sound, keys,
 		"The chip is good, look elsewhere." if r.good else "The chip is bad."]
 	_after_part_change(d)

@@ -1,0 +1,41 @@
+id = "036_killer_brick"
+board = "250469"
+title = "It keeps eating chips"
+customer = "I put a new PLA in and it worked for one evening. Then black again. That's the second one! These replacement chips are rubbish."
+difficulty = 3
+# The power supply delivers 6.4 V and has killed the PLA.
+faults = [
+  { kind = "overvoltage", component = "PSU", volts = 6.4 },
+  { kind = "dead", component = "U8" },
+]
+background = """
+Nothing is wrong with the new chips. The regulator in the old power supply no
+longer holds 5 V: it delivers 6.4 V, and chips die of it one by one. Anything
+above about 5.5 V is a warning, and above 6 V the memory is likely to go.
+Measure the power supply before you replace anything, or the third PLA goes
+the same way. In the game the PLA is always the first victim.
+"""
+sources = [
+  "https://www.classic-computers.org.nz/forums/viewtopic.php?p=12591 (forum measurements of C64 power supplies above 5.5 V, bad ground joint of the regulator)",
+  "https://forums.atariage.com/topic/259392-commodore-64-powers-on-but/page/2/ (failed supplies passing far more than 5 V)",
+  "https://retrotechwiki.com/Commodore_64C_Troubleshooting_Guide (5.2 to 5.5 V failing, above 6 V destroys RAM)",
+]
+
+# What Petr says when the player calls him, in the order of the repair (see hints.rs).
+[[hints]]
+to = "PSU"
+done = ["PSU pin 4", "CN7 pin 4", "SW1 pin 4", "U8 pin 64"]
+say = "Two dead PLAs in a row? Something kills them. Measure the 5 V before you do anything else, at CN7 pin 4."
+
+[[hints]]
+to = "PSU"
+say = "That is far more than 5 V! Switch it off. Replace the PSU first, or the next chip dies too."
+
+[[hints]]
+to = "U8"
+done = ["U4 pin 22", "U5 pin 20"]
+say = "Good, 5 V now. The machine is still black because the PLA is dead: check the ROM select it makes at U5 pin 20, it hangs in the air."
+
+[[hints]]
+to = "U8"
+say = "Now a new one will live. Replace U8."

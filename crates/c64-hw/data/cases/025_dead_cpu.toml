@@ -1,0 +1,34 @@
+id = "025_dead_cpu"
+board = "250469"
+title = "The heart stopped"
+customer = "Black screen, the light is on. A friend already tried another sound chip and another video chip from his own machine. No change."
+difficulty = 3
+# The CPU is dead: clock goes in, no PHI2 comes out.
+faults = [ { kind = "dead", component = "U6" } ]
+background = """
+With a dead CPU the clocks and the VIC-II keep running, but nobody ever
+switches the picture on. The CPU gets its clock on pin 1 and a high reset on
+pin 40, yet no PHI2 comes out of pin 39 and the address lines hang in the air.
+A 250469 repair log went the same way: SID, VIC-II and clock chip were swapped
+without effect, then the 8500 turned out to be dead in another machine as
+well.
+"""
+sources = [
+  "https://breadbox64.com/c64-repair-logs/commodore64c/assy-250469-rev-3-1/ (black screen, faulty 8500 at U6)",
+  "https://ist.uwaterloo.ca/~schepers/MJK/blackscreen.html (PHI0 at the CPU present, PHI2 missing: replace the CPU)",
+]
+
+# What Petr says when the player calls him, in the order of the repair (see hints.rs).
+[[hints]]
+to = "U6"
+done = ["U6 pin 40"]
+say = "Black screen, and the friend has tried two chips for you. See if the CPU is allowed to run: its reset, U6 pin 40, must be high."
+
+[[hints]]
+to = "U6"
+done = ["U6 pin 1", "U6 pin 39"]
+say = "Reset is fine. Now the clocks with the logic probe: U6 pin 1 is the clock going in, pin 39 the one the CPU makes from it."
+
+[[hints]]
+to = "U6"
+say = "Clock in, nothing out. The CPU has 5 V, reset and clock and still does not move. Replace U6."
