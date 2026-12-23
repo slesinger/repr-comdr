@@ -2,6 +2,7 @@
 //! report itself: what a chip drives when it is alive, what is left of the
 //! line (a pull-up, or nothing) when it is not.
 
+use super::modulator::Point;
 use super::*;
 
 /// Nets every pin of which only listens, or where a shorted pin wins: a
@@ -101,6 +102,12 @@ impl Simulation {
     pub(super) fn control_level(&self, net: &str) -> Option<LogicLevel> {
         use LogicLevel::*;
         let when = |on: bool, yes: LogicLevel, no: LogicLevel| if on { yes } else { no };
+        if let Some((p, v)) = self.video_point(net) {
+            return Some(match p {
+                Point::Signal => Pulsing,
+                Point::Steady(_) => when(v > 2.0, High, Low),
+            });
+        }
         let vic = self.vic_running();
         // An open collector output with a pull-up: high unless pulled.
         let pulled_up = |l: Option<LogicLevel>| match l {
@@ -179,9 +186,7 @@ impl Simulation {
                 }
             }
             "XTAL_1" | "XTAL_2" => when(self.clock_running(), Pulsing, Low),
-            "VIC_LUM" | "VIC_COLOR" | "LUM_OUT" | "COMP_OUT" | "COLOR_OUT" => {
-                when(vic, Pulsing, Low)
-            }
+            "VIC_LUM" | "VIC_COLOR" => when(vic, Pulsing, Low),
             // The SID discharges the paddle capacitors; without a paddle
             // nothing charges them again.
             n if n.starts_with("POT_") => Low,
@@ -206,6 +211,9 @@ impl Simulation {
         if !self.powered {
             return None;
         }
+        if let Some((_, v)) = self.video_point(net) {
+            return Some(v);
+        }
         let video = |v: f32| if self.vic_running() { v } else { 0.0 };
         let sid = |v: f32| {
             if self.works(ComponentKind::Sid) {
@@ -217,8 +225,6 @@ impl Simulation {
         Some(match net {
             "VIC_LUM" => video(1.7),
             "VIC_COLOR" => video(COLOR_BIAS),
-            "COLOR_OUT" => 0.0,
-            "LUM_OUT" | "COMP_OUT" => video(0.6),
             "XTAL_1" | "XTAL_2" => {
                 if self.clock_running() {
                     XTAL_BIAS

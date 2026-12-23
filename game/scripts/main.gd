@@ -81,6 +81,7 @@ const BoardWear = preload("res://scripts/board_wear.gd")
 const Cleaning = preload("res://scripts/cleaning.gd")
 const RadialMenu = preload("res://scripts/radial_menu.gd")
 const Connectors = preload("res://scripts/connectors.gd")
+const Modulator = preload("res://scripts/modulator.gd")
 const Probes = preload("res://scripts/probes.gd")
 const Instruments = preload("res://scripts/instruments.gd")
 const MeterFace = preload("res://scripts/meter_face.gd")
@@ -255,6 +256,9 @@ func _build_board() -> void:
 	component_nodes.clear()
 	photo_nodes.clear()
 	footprint_nodes.clear()
+	for d in component_data:
+		if component_data[d].inside != "":
+			board_model.footprints.erase(d)  # those pads are not on the main board
 	component_data.clear()
 	stains.clear()
 	cleaning = Cleaning.new(bench.board_size_mm())
@@ -317,6 +321,11 @@ func _build_board() -> void:
 		if Connectors.handles(d):
 			conn = Connectors.build(d, sz, board_model.pad_offsets(d, pos + sz / 2.0), MM)
 			h = conn.height
+		elif c.inside != "":
+			conn = Modulator.part(c, MM)
+			h = conn.height
+			if model:
+				board_model.footprints[d] = Modulator.footprint(c)
 		elif d == "KB1":
 			conn = Keyboard.build(d, sz * MM, KEYBOARD_DROP)
 			h = conn.height
@@ -348,7 +357,7 @@ func _build_board() -> void:
 			place.add_child(mi)
 		mi.set_meta("designator", d)
 		component_nodes[d] = mi
-		if model and not off_board and d != "F1":  # the fuse is clear glass
+		if model and not off_board and d != "F1" and c.inside == "":  # the fuse is clear glass
 			_dust(mi)
 		var tex := part_textures.texture_for(c)
 		var q: MeshInstance3D = null
@@ -417,6 +426,11 @@ func _build_board() -> void:
 				label.position.z += 0.0095  # in front of its two rows of legs
 			elif not conn.is_empty() and pos.x + sz.x > size_mm.x - 5.0:
 				label.position.x *= -1.0  # ports on the right edge: inboard
+			if c.inside != "":
+				# Close together in the can: small, without the "M1-".
+				label.text = d.trim_prefix("M1-")
+				label.pixel_size = 0.00004
+				label.position = Vector3(0, (Modulator.PCB + 0.2) * MM, (sz.y / 2.0 + 0.8) * MM)
 			if sz.x < sz.y:
 				label.rotation_degrees = Vector3(-90, 90, 0)
 		elif (photo_nodes.has(d) or not cap.is_empty()) and board_tex != null:
@@ -444,6 +458,7 @@ func _build_board() -> void:
 	if model:
 		board_model.pick_bodies(board_root, Vector3(origin.x, 0, origin.z), MM, BOARD_TOP + 0.0016,
 			component_data)
+	_show_lid()
 	for d in ["PSU", "KB1"]:
 		if component_nodes.has(d):
 			item_home[d] = component_nodes[d].get_parent().position
@@ -454,6 +469,56 @@ func _build_board() -> void:
 	_place_keyboard_cable()
 	_place_power_cable()
 	_update_stains()
+
+
+# #133: the RF modulator with its lid on or off. The parts in it are always
+# there; under the lid they are hidden and no click reaches them.
+
+func _covered(d: String) -> bool:
+	return component_data[d].inside != "" and (board_flipped or not bench.lid_off())
+
+
+func _show_lid() -> void:
+	if not component_nodes.has("M1"):
+		return
+	var place: Node3D = component_nodes.M1.get_parent()
+	var open: bool = bench.lid_off()
+	var sz: Vector2 = component_data.M1.size_mm
+	if open and not place.has_node("Tray"):
+		var tray := Modulator.tray(sz, component_data.values().filter(func(c): return c.inside == "M1"),
+			component_data.M1.pos_mm + sz / 2.0, MM)
+		tray.name = "Tray"
+		place.add_child(tray)
+	if place.has_node("Tray"):
+		place.get_node("Tray").visible = open
+	component_nodes.M1.visible = not open
+	for body in board_root.find_children("*", "StaticBody3D", true, false):
+		var d: String = body.get_meta("designator", "")
+		if not component_data.has(d):
+			continue
+		if component_data[d].inside != "":
+			body.collision_layer = 0 if _covered(d) else 1
+			component_nodes[d].get_parent().visible = open
+		elif d == "M1" and not body.has_meta("pin"):
+			var pick: AABB = Modulator.tray_pick(sz, MM) if open else component_nodes.M1.get_meta("pick")
+			body.get_child(0).shape.size = pick.size
+			body.position = pick.get_center()
+
+
+func _on_lid(off: bool) -> void:
+	var err: String = bench.set_lid(off)
+	if err != "":
+		ui.log.text = err
+		return
+	if not off:
+		for d in component_data:
+			if component_data[d].inside != "":
+				_unhook_part(d)
+		if selected != "" and _covered(selected):
+			_select("M1")
+	_show_lid()
+	ui.log.text = "The lid is off: the amplifier for the TV signal is in here." if off else "The lid is back on."
+	_refresh()
 
 
 ## The coat of dust on a part's body and everything built onto it.
@@ -506,6 +571,7 @@ func _on_flip(on: bool) -> void:
 		ui.log.text = "Take the case off first."
 		return
 	board_flipped = on
+	_show_lid()
 	_place_board()
 	_place_probes()
 	_place_leads()
@@ -1063,6 +1129,11 @@ func _part_model(parent: Node3D, d: String) -> Dictionary:
 	if c.get("leads", 0) > 0:
 		var chip := _build_dip_model(parent, c, _hand_top(c, span, minf(sz.x, sz.y) * MM))
 		return {"body": chip, "span": span, "rest": DIP_REST}
+	if c.inside != "":
+		var small := Modulator.part(c, MM)
+		parent.add_child(small.body)
+		small.body.position.y -= small.height / 2.0
+		return {"body": small.body, "span": maxf(span, small.height), "rest": small.height / 2.0}
 	if Connectors.handles(d):
 		var conn := Connectors.build(d, sz, [], MM)
 		parent.add_child(conn.body)
@@ -1938,7 +2009,10 @@ func _symptom_color(l: Label, good: bool, bad: bool) -> void:
 
 func _show_tv_symptom(screen: String) -> void:
 	ui.sym_tv.text = screen.replace("_", " ")
-	_symptom_color(ui.sym_tv, screen == "ready", screen in ["no_signal", "black", "garbage"])
+	var grey: bool = screen not in ["off", "no_signal", "black"] and not bench.colour()
+	if grey:
+		ui.sym_tv.text += ", NO COLOUR"
+	_symptom_color(ui.sym_tv, screen == "ready" and not grey, grey or screen in ["no_signal", "black", "garbage"])
 
 
 func _refresh() -> void:
@@ -1975,7 +2049,7 @@ func _refresh() -> void:
 	var m: StandardMaterial3D = tv_screen.material_override
 	tv_label.text = ""
 	m.albedo_texture = null
-	if bench.is_running():
+	if bench.is_running() and screen != "no_signal":
 		# The picture comes from the emulated VIC-II; `screen` only judges it.
 		m.albedo_color = Color.WHITE
 		_update_tv_picture()
@@ -2069,8 +2143,9 @@ func _process(delta: float) -> void:
 			_refresh()  # out of the power-on reset
 		if n > 0 and bench.is_running():
 			_push_audio()
-			_update_tv_picture()
-			tv_screen.material_override.albedo_texture = tv_texture
+			if bench.screen() != "no_signal":  # else lost in the modulator
+				_update_tv_picture()
+				tv_screen.material_override.albedo_texture = tv_texture
 			_tv_judge_t += n * EMU_FRAME
 			if _tv_judge_t > 0.5:  # what the TV shows changes as it boots
 				_tv_judge_t = 0.0
@@ -2779,6 +2854,11 @@ func _part_menu(pos: Vector2, d: String) -> void:
 		if bench.is_socketed(d) or component_data[d].get("connector", false):
 			items.append(RadialMenu.item("Contact cleaner", costs.get("clean_contacts", 2),
 				"Spray the contacts and work it in: takes oxide off.", _on_clean_contacts.bind(d), live))
+	if d == "M1":
+		var open: bool = bench.lid_off()
+		items.push_front(RadialMenu.item("Put the lid on" if open else "Take the lid off",
+			-1 if open else costs.get("lid", 2), "The amplifier for the TV signal is in the can.",
+			_on_lid.bind(not open), live if live != "" or not board_flipped else "Turn the board over first."))
 	if d == "CN4":
 		items.append(_drive_item())
 	if d == "CN6":
@@ -3806,7 +3886,7 @@ func _pin_near(pos: Vector2) -> Dictionary:
 	var least := PIN_REACH
 	var half: Vector2 = bench.board_size_mm() * 0.5
 	for d in board_model.footprints:
-		if not component_data.has(d):
+		if not component_data.has(d) or _covered(d):
 			continue
 		for p in board_model.footprints[d].pads:
 			var pin := BoardModel.pin_for(component_data[d], p.n)

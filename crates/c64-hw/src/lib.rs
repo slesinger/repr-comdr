@@ -116,6 +116,10 @@ pub mod builtin {
         include_str!("../data/cases/063_tape_wont_turn.toml"),
         include_str!("../data/cases/064_half_a_plug.toml"),
         include_str!("../data/cases/065_barn_find.toml"),
+        include_str!("../data/cases/066_snow_with_music.toml"),
+        include_str!("../data/cases/067_grey_composite.toml"),
+        include_str!("../data/cases/068_no_colour_at_all.toml"),
+        include_str!("../data/cases/069_loose_can.toml"),
     ];
 
     pub fn board(id: &str) -> Option<Board> {

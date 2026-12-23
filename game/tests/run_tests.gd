@@ -80,7 +80,7 @@ func _initialize() -> void:
 
 	b.load_case("007_shorted_sid_supply_cap")
 	check(b.measure_ohms("C66", 1) < 1.0, "shorted C66 reads ~0 ohm to GND")
-	check(is_inf(b.measure_ohms("C58", 1)), "+5V to GND reads OL")
+	check(b.measure_ohms("C58", 1) > 5000.0, "+5V to GND: only the bias resistors in the modulator")
 	var d: PackedFloat64Array = b.measure_diode("Q2", 3)
 	check(d[0] > 0.5 and d[0] < 0.75 and d[1] > 1.4, "Q2 base-emitter junction in the diode test")
 	d = b.measure_diode("U6", 30)
@@ -1250,6 +1250,7 @@ func _initialize() -> void:
 	check(not scene._put_tools_away(), "nothing left to put away")
 
 	await _workspace_tests(scene)
+	await _modulator_tests(scene)
 	await _progress_tests(scene)
 
 	print("%d failure(s)" % failures)
@@ -1718,3 +1719,58 @@ func _progress_tests(scene: Node) -> void:
 	check(not scene._restore_job() and scene.progress.get_job("number", 0) == 0, "a damaged save is refused")
 	DirAccess.remove_absolute(scene.save_path)
 	scene._load_case("001_dead_pla")
+
+
+## #133: the lid of the RF modulator and the amplifier under it.
+func _modulator_tests(scene: Node) -> void:
+	scene._load_case("068_no_colour_at_all")
+	await physics_frame
+	await physics_frame
+	var click := func(d: String, pin: int) -> Dictionary:
+		var at: Vector3 = scene.board_root.global_transform * scene._pin_spot(d, pin, Vector3.INF)
+		return scene._hit_ray(at + Vector3(0, 0.2, 0), at - Vector3(0, 0.01, 0))
+	check(click.call("M1-Q1", 3).get("d", "") == "M1", "the closed can hides what is in it")
+	check(not scene.component_nodes["M1-Q1"].is_visible_in_tree() and scene._covered("M1-Q1"), "nothing to see either")
+	scene.ui.power.button_pressed = true
+	scene._on_lid(true)
+	check(not scene.bench.lid_off(), "not on a live machine: " + scene.ui.log.text)
+	scene.bench.boot()
+	scene._refresh()
+	check(scene.ui.sym_tv.text.ends_with("NO COLOUR"), "the TV is grey: " + scene.ui.sym_tv.text)
+	scene.ui.power.button_pressed = false
+	var e0: int = scene.bench.effort().spent
+	scene._on_lid(true)
+	check(scene.bench.lid_off() and scene.bench.effort().spent == e0 + 2, "the lid comes off for 2 points")
+	await physics_frame
+	await physics_frame
+	check(scene.component_nodes["M1-Q1"].is_visible_in_tree() and not scene.component_nodes["M1"].visible, "the parts show")
+	var missed := PackedStringArray()
+	for d: String in scene.component_data:
+		if scene.component_data[d].inside == "":
+			continue
+		for p in scene.component_data[d].pins:
+			var hit: Dictionary = click.call(d, p.number)
+			if hit.get("d", "") != d or hit.get("pin", -1) != p.number:
+				missed.append("%s/%d: %s" % [d, p.number, hit])
+	check(missed.is_empty(), "every leg in the can can be clicked: " + ", ".join(missed))
+	check(click.call("M1", 4).get("pin", -1) == 4, "and the legs of the can")
+	scene.ui.power.button_pressed = true
+	scene.bench.boot()
+	scene._measure_at("dc", "M1-Q1", 1)
+	check(scene.ui.reading.text.contains("0.00"), "dead emitter: " + scene.ui.reading.text)
+	scene.ui.power.button_pressed = false
+	scene._select("M1-Q1")
+	scene._on_remove()
+	check(scene.table_parts.has("M1-Q1"), "the transistor lies on the table")
+	scene._on_install(true)
+	scene._on_lid(false)
+	check(scene.selected == "M1" and not scene.bench.lid_off(), "closed again")
+	scene._on_evaluate()
+	check(scene.ui.log.text.begins_with("Case closed"), "fixed: " + scene.ui.log.text)
+	scene._load_case("066_snow_with_music")
+	scene.ui.power.button_pressed = true
+	scene.bench.boot()
+	scene._refresh()
+	check(scene.bench.screen() == "no_signal" and scene.bench.audio() == "ok"
+		and scene.tv_screen.material_override.albedo_texture == null, "snow on the TV, but it plays")
+	scene.ui.power.button_pressed = false

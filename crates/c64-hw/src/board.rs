@@ -31,6 +31,8 @@ pub enum ComponentKind {
     ResistorNetwork,
     /// Zener diode: pins A, K. Param `vz`.
     Zener,
+    /// Small signal diode: pins A, K.
+    Diode,
     /// NPN transistor: pins B, C, E. Params `vbe`, `vce_sat`.
     Npn,
     Cpu,
@@ -105,6 +107,9 @@ pub struct ComponentDef {
     /// Sits in a socket from the factory (pull it instead of desoldering).
     #[serde(default)]
     pub socketed: bool,
+    /// Sits in the closed can of this part (the RF modulator M1).
+    #[serde(default)]
+    pub inside: Option<String>,
     pub pos_mm: [f32; 2],
     pub size_mm: [f32; 2],
     /// Designator and part confirmed by at least two independent sources.

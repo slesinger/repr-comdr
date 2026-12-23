@@ -30,6 +30,7 @@ use crate::sid::FilterCap;
 
 mod inspect;
 mod load;
+mod modulator;
 mod scope;
 mod signals;
 mod smell;
@@ -96,6 +97,8 @@ pub struct Symptoms {
     /// The motor of a datasette on the cassette port. Only meaningful at
     /// READY.
     pub tape: TapeMotor,
+    /// The picture has its colours. Only meaningful with a picture.
+    pub colour: bool,
 }
 
 /// What the motor of a connected datasette does.
@@ -117,6 +120,7 @@ impl Symptoms {
         keyboard: true,
         disk: true,
         tape: TapeMotor::Ok,
+        colour: true,
     };
 }
 
@@ -126,6 +130,8 @@ pub enum MeasureError {
     NoSuchPin(String, u8),
     /// The part is out of the board: its pins touch nothing.
     Removed(String),
+    /// The part is in a closed can.
+    Covered(String),
     /// Ohmmeter on a live board: the reading would be meaningless and a
     /// real meter can be damaged.
     Powered,
@@ -140,6 +146,7 @@ impl std::fmt::Display for MeasureError {
             MeasureError::NoSuchComponent(d) => write!(f, "no component {d}"),
             MeasureError::NoSuchPin(d, p) => write!(f, "{d} has no modelled pin {p}"),
             MeasureError::Removed(d) => write!(f, "{d} is out of the board"),
+            MeasureError::Covered(d) => write!(f, "{d} is under the lid of the modulator"),
             MeasureError::Powered => write!(f, "switch the power off before measuring resistance"),
             MeasureError::NotInSeries(d, p) => {
                 write!(
@@ -245,6 +252,8 @@ pub struct Simulation {
     /// The disk drive, if plugged into the serial port. It is in here only
     /// while the machine is off; the running machine has it on its bus.
     drive: Option<Drive>,
+    /// The lid of the RF modulator is off.
+    lid_off: bool,
 }
 
 /// The lasting part of a [`Simulation`]: what a night on the bench keeps.
@@ -255,6 +264,7 @@ pub struct BenchState {
     pub socketed: BTreeSet<String>,
     pub peak_temps: BTreeMap<String, f32>,
     pub harness: bool,
+    pub lid_off: bool,
 }
 
 /// How a part goes back into the board.
@@ -293,6 +303,7 @@ impl Simulation {
             firmware: Firmware::open(),
             verdict: None,
             drive: None,
+            lid_off: false,
         }
     }
 
@@ -310,6 +321,7 @@ impl Simulation {
             socketed: self.socketed.clone(),
             peak_temps: self.peak_temps.clone().into_iter().collect(),
             harness: self.harness,
+            lid_off: self.lid_off,
         }
     }
 
@@ -331,6 +343,7 @@ impl Simulation {
         self.socketed = state.socketed;
         self.peak_temps = state.peak_temps.into_iter().collect();
         self.harness = state.harness;
+        self.lid_off = state.lid_off;
         Some(self)
     }
 
@@ -1004,6 +1017,9 @@ impl Simulation {
             Some(c) if c.kind == ComponentKind::Connector => Err(format!(
                 "{designator} is a connector: it stays on the board"
             )),
+            Some(_) if self.covered(designator) => {
+                Err(MeasureError::Covered(designator.to_string()).to_string())
+            }
             Some(_) => Ok(()),
         }
     }
@@ -1721,6 +1737,9 @@ impl Simulation {
     }
 
     pub fn screen(&self) -> Screen {
+        if self.powered && self.vic_running() && !self.tv_gets().0 {
+            return Screen::NoSignal; // lost in the modulator
+        }
         if let Some(m) = &self.machine {
             if self.cartridge.is_some() {
                 return Screen::Emulated;
@@ -1813,6 +1832,7 @@ impl Simulation {
             keyboard: self.keyboard_ok(),
             disk: self.disk_ok(),
             tape: self.tape_motor(),
+            colour: !self.powered || self.tv_gets().1,
         }
     }
 
@@ -2005,6 +2025,9 @@ impl Simulation {
             .ok_or_else(|| MeasureError::NoSuchComponent(designator.to_string()))?;
         if self.is_removed(designator) {
             return Err(MeasureError::Removed(designator.to_string()));
+        }
+        if self.covered(designator) {
+            return Err(MeasureError::Covered(designator.to_string()));
         }
         let p = c
             .pin(pin)
@@ -2209,7 +2232,7 @@ impl Simulation {
                         add(&p.name, &g.name, CHIP_SHORT_OHMS);
                     }
                 }
-                ComponentKind::Zener if short => add("A", "K", SHORT_OHMS),
+                ComponentKind::Zener | ComponentKind::Diode if short => add("A", "K", SHORT_OHMS),
                 ComponentKind::Npn if short => add("C", "E", SHORT_OHMS),
                 ComponentKind::BridgeRectifier if short => {
                     add("AC", "+", SHORT_OHMS);
@@ -2259,6 +2282,7 @@ impl Simulation {
                     // Zener voltages within the meter's range read backwards.
                     add("K", "A", c.param("vz", f32::MAX));
                 }
+                ComponentKind::Diode => add("A", "K", SIGNAL_DIODE_VF),
                 ComponentKind::Npn => {
                     add("B", "E", c.param("vbe", 0.65));
                     add("B", "C", c.param("vbe", 0.65) - 0.02);
@@ -2577,8 +2601,9 @@ mod tests {
             component: "C58".into(),
             ohms: 220.0,
         }]);
+        // In parallel with the 8.9 k of bias resistors in the modulator.
         let r = s.measure_ohms_to_gnd("C58", 1).unwrap().unwrap();
-        assert!((r - 220.0).abs() < 1.0, "{r}");
+        assert!((r - 214.7).abs() < 1.0, "{r}");
         assert_eq!(
             sim(vec![]).measure_ohms_to_gnd("C58", 1),
             Err(MeasureError::Powered)

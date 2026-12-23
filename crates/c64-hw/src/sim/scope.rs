@@ -8,7 +8,7 @@
 //! near 1.4 V with noise. The scope triggers on a falling edge of the probed
 //! net, or of another one, so that two channels keep their phase.
 
-use super::signals::{COLOR_BIAS, SID_CAP_BIAS, XTAL_BIAS};
+use super::signals::{SID_CAP_BIAS, XTAL_BIAS};
 use super::*;
 use crate::machine::{CYCLES_PER_LINE, Edges, FRAME_H, FRAME_W, LINES_PER_FRAME, Level, VicBus};
 
@@ -308,9 +308,8 @@ impl Simulation {
                 square(MAINS_PER_CYCLE, self.logic_high(), LOGIC_LOW),
                 Some(MAINS_PER_CYCLE),
             ),
-            "VIC_LUM" | "VIC_COLOR" | "LUM_OUT" | "COLOR_OUT" | "COMP_OUT" if pulsing => {
-                self.video(net)
-            }
+            "VIC_LUM" | "VIC_COLOR" if pulsing => self.video(net),
+            n if pulsing && self.video_point(n).is_some() => self.video(net),
             _ => return Ok(None),
         }))
     }
@@ -339,13 +338,16 @@ impl Simulation {
     fn video(&self, net: &str) -> Signal {
         let frame = self.machine.as_ref().map(Machine::frame);
         let (sync, black, white) = match net {
-            "VIC_LUM" => (0.6, 1.1, 2.6),
+            "VIC_LUM" | "MOD_LUM_E" | "MOD_LUM_F" => (0.6, 1.1, 2.6),
+            "MOD_LUM_B" => (1.25, 1.75, 3.25),
             _ => (0.0, 0.3, 1.0),
         };
+        let bias = self.analog_volts(net).unwrap_or(0.0);
+        let (picture_there, colour_there) = self.tv_gets();
         let (luma, chroma, chroma_bias) = match net {
-            "VIC_COLOR" => (false, 0.5, COLOR_BIAS),
-            "COLOR_OUT" => (false, 0.3, 0.0),
-            "COMP_OUT" => (true, 0.3, 0.0),
+            "VIC_COLOR" | "MOD_COL_A" | "MOD_COL_B" | "MOD_COL_E" => (false, 0.5, bias),
+            "COLOR_OUT" => (false, 0.3, bias),
+            "COMP_OUT" => (picture_there, if colour_there { 0.3 } else { 0.0 }, bias),
             _ => (true, 0.0, 0.0),
         };
         Signal::Analog(
@@ -662,6 +664,7 @@ mod tests {
     #[test]
     fn every_connected_pin_shows_something_on_a_healthy_board() {
         let mut s = on(vec![]);
+        s.lid_off = true;
         // Past what only happens during the start.
         s.settle();
         s.settle();

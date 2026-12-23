@@ -1,4 +1,4 @@
-//! The stories of cases 022-065 against the simulation: the machine shows
+//! The stories of cases 022-069 against the simulation: the machine shows
 //! what the customer says, and the measurements Petr sends the player to
 //! point where he says they do.
 
@@ -323,4 +323,31 @@ fn faults_hidden_behind_each_other_show_one_by_one() {
     s.set_power(true);
     s.settle();
     assert_eq!(s.screen(), Black);
+}
+
+#[test]
+fn the_modulator_loses_the_picture_or_its_colour() {
+    // 066: the machine plays, the VIC-II draws, the TV gets nothing.
+    let s = on("066");
+    assert_eq!((s.screen(), s.audio()), (Screen::NoSignal, Sound));
+    assert_eq!(s.probe_logic("U7", 15), Ok(Pulsing));
+    assert_eq!(
+        s.probe_logic("M1", 5),
+        Ok(Pulsing),
+        "the colour is still mixed in"
+    );
+    assert_eq!(s.probe_logic("M1", 6), Ok(Low));
+    // 067: grey on composite only; 068: everywhere; 069: at the can's leg.
+    for (id, on_the_monitor) in [("067", true), ("068", false), ("069", false)] {
+        let s = on(id);
+        assert_eq!((s.screen(), s.symptoms().colour), (Ready, false), "{id}");
+        let colour = s.probe_logic("CN5", 6) == Ok(Pulsing);
+        assert_eq!(colour, on_the_monitor, "{id}");
+    }
+    let mut s = off("069");
+    assert!(s.inspect("M1")[0].starts_with("pin 4"));
+    assert_eq!(s.reflow("M1", 4), Ok(true));
+    s.set_power(true);
+    s.settle();
+    assert!(s.symptoms().colour);
 }

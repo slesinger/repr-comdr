@@ -1,0 +1,33 @@
+id = "067_grey_composite"
+board = "250469"
+title = "Black and white again"
+customer = "The picture went black and white. My neighbour has a monitor with separate sockets for colour and brightness, and there the colours are fine. So it must be my TV? But the TV shows everything else in colour."
+difficulty = 4
+faults = [ { kind = "open", component = "M1-C6" } ]
+background = """
+The A/V socket has the colour twice: alone, for monitors with separate
+inputs, and mixed into the composite signal for a TV. The mixing is done by
+one small ceramic capacitor in the can of the RF modulator, C6, between the
+emitter of the colour transistor and the composite output. When it is open,
+only composite turns grey. Colour on CN5 pin 6, none on CN5 pin 4. Made up for
+the game from the schematic.
+"""
+sources = [
+  "https://www.zimmers.net/anonftp/pub/cbm/schematics/computers/c64/modulator-251696.gif (modulator schematic 251696: the video amplifier)",
+  "https://www.zimmers.net/anonftp/pub/cbm/schematics/computers/c64/Modulator_MD6_VA3403_UE3603.jpg (the same stages in the MD6 modulators)",
+]
+
+# What Petr says when the player calls him, in the order of the repair (see hints.rs).
+[[hints]]
+to = "M1-C6"
+done = ["CN5 pin 6", "M1 pin 7"]
+say = "Colours on the monitor, none on the TV: the neighbour has done half the work for you. Put the scope on the A/V socket, CN5 pin 6 is the colour, pin 4 is composite."
+
+[[hints]]
+to = "M1-C6"
+done = ["Magnify M1-C6", "M1-C6 pin 1", "M1-C6 pin 2"]
+say = "So the VIC and the colour transistor are good. Colour and brightness are put together in the modulator's can. Lid off, and look for the little capacitor between them."
+
+[[hints]]
+to = "M1-C6"
+say = "The colour gets as far as one leg of M1-C6 and not to the other. It is cracked, replace M1-C6."

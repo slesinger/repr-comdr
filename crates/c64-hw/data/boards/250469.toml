@@ -52,6 +52,8 @@ ds41464 = "Samsung KM41464A 64K x 4 DRAM data sheet, pin configuration (18-pin D
 rtw = "RetroTechWiki, Commodore 64C Capacitor Replacement Guide (250469 electrolytics: C43 220 uF/16 V, C63 1000 uF/16 V axial, C66 470 uF/35 V; notes the schematic says 330 uF): https://retrotechwiki.com/Commodore_64C_Capacitor_Replacement_Guide"
 ds252535 = "Commodore 252535 memory controller (C65/C64C Super PLA) rev B data sheet, pin table (64 VDD; 16, 33, 48 VSS): https://bio.nic.funet.fi/pub/cbm/documents/chipdata/C65_memory_controller_revB-252535.pdf"
 mjk = "Marko Makela/MJK, Replace SID 8580 by SID 6581 (CR7 = 9.1/10 V zener next to the keyboard connector): https://ist.uwaterloo.ca/~schepers/MJK/8580-6581.html"
+mod = "Commodore 64 Service Manual, Feb. 1985, PN 314001-02, modulator schematic 251696, zimmers.net: https://www.zimmers.net/anonftp/pub/cbm/schematics/computers/c64/modulator-251696.gif"
+md6 = "Adrian Black, partial schematic of the modulators MD6-VA3403 (NTSC) and MD6-UE3603 (PAL), without values, zimmers.net: https://www.zimmers.net/anonftp/pub/cbm/schematics/computers/c64/Modulator_MD6_VA3403_UE3603.jpg"
 kicad = "C64C 250469 KiCad replica by bwack: https://github.com/bwack/C64C-250469-KiCAD-Replica (CERN OHL v1.2)"
 
 # kind: "dc" = DC rail, "ac" = AC supply, "logic" = digital signal, "gnd" = ground.
@@ -1997,4 +1999,284 @@ pins = [
   { number = 5, name = "COMPOSITE", net = "COMP_OUT", src = "kicad" },
   { number = 6, name = "LUMINANCE", net = "LUM_OUT", src = "kicad" },
   { number = 7, name = "COLOR OUT", net = "COLOR_OUT", src = "kicad" },
+]
+
+# ---- Inside the can of the RF modulator M1 (#133) ----
+# Its video amplifier: an emitter follower each for luminance and colour, and
+# C6 that mixes the colour into composite. No schematic of the short board's
+# own modulator was found. Parts and values are those of the modulator 251696
+# (service manual), with its designators behind "M1-"; the MD6 modulators have
+# the same stages. Differences: our can runs from +5 V (pin 1 of M1), so the
+# regulator of the 251696 (Q5, D6) and the supply diode D1 are left out, and so
+# is the RF part. The places in the can are made up.
+[[nets]]
+name = "MOD_LUM_B"
+kind = "logic"
+[[nets]]
+name = "MOD_LUM_E"
+kind = "logic"
+[[nets]]
+name = "MOD_LUM_F"
+kind = "logic"
+[[nets]]
+name = "MOD_COL_A"
+kind = "logic"
+[[nets]]
+name = "MOD_COL_B"
+kind = "logic"
+[[nets]]
+name = "MOD_COL_E"
+kind = "logic"
+
+[[components]]
+designator = "M1-D2"
+part = "Diode MA151K, luminance input"
+kind = "diode"
+inside = "M1"
+pos_mm = [261.8, 16.8]
+size_mm = [6.4, 2.4]
+sources = ["mod", "md6"]
+pins = [
+  { number = 1, name = "A", net = "MOD_LUM_B", src = "mod" },
+  { number = 2, name = "K", net = "VIC_LUM", src = "mod" },
+]
+
+[[components]]
+designator = "M1-R6"
+part = "Resistor 470, base pull-up of Q2"
+kind = "resistor"
+inside = "M1"
+pos_mm = [253.8, 16.8]
+size_mm = [6.4, 2.4]
+sources = ["mod", "md6"]
+params = { ohms = 470.0 }
+pins = [
+  { number = 1, name = "1", net = "+5V", src = "mod" },
+  { number = 2, name = "2", net = "MOD_LUM_B", src = "mod" },
+]
+
+[[components]]
+designator = "M1-Q2"
+part = "NPN transistor 2SC2405, luminance amplifier"
+kind = "npn"
+inside = "M1"
+pos_mm = [246.7, 16.2]
+size_mm = [4.6, 3.6]
+sources = ["mod", "md6"]
+params = { vbe = 0.65, vce_sat = 0.2 }
+pins = [
+  { number = 1, name = "E", net = "MOD_LUM_E", src = "mod" },
+  { number = 2, name = "C", net = "+5V", src = "mod" },
+  { number = 3, name = "B", net = "MOD_LUM_B", src = "mod" },
+]
+
+[[components]]
+designator = "M1-L2"
+part = "Choke 10 uH, colour trap for composite"
+kind = "resistor"
+inside = "M1"
+pos_mm = [237.8, 16.8]
+size_mm = [6.4, 2.4]
+sources = ["mod", "md6"]
+params = { ohms = 0.5 }
+pins = [
+  { number = 1, name = "1", net = "MOD_LUM_E", src = "mod" },
+  { number = 2, name = "2", net = "MOD_LUM_F", src = "mod" },
+]
+
+[[components]]
+designator = "M1-R8"
+part = "Resistor 150, composite output"
+kind = "resistor"
+inside = "M1"
+pos_mm = [229.8, 16.8]
+size_mm = [6.4, 2.4]
+sources = ["mod", "md6"]
+params = { ohms = 150.0 }
+pins = [
+  { number = 1, name = "1", net = "MOD_LUM_F", src = "mod" },
+  { number = 2, name = "2", net = "COMP_OUT", src = "mod" },
+]
+
+[[components]]
+designator = "M1-R11"
+part = "Resistor 150, composite output"
+kind = "resistor"
+inside = "M1"
+pos_mm = [221.8, 16.8]
+size_mm = [6.4, 2.4]
+sources = ["mod", "md6"]
+params = { ohms = 150.0 }
+pins = [
+  { number = 1, name = "1", net = "COMP_OUT", src = "mod" },
+  { number = 2, name = "2", net = "GND", src = "mod" },
+]
+
+[[components]]
+designator = "M1-R1"
+part = "Resistor 1 k, load of the VIC-II colour pin"
+kind = "resistor"
+inside = "M1"
+pos_mm = [261.8, 23.8]
+size_mm = [6.4, 2.4]
+sources = ["mod", "md6"]
+params = { ohms = 1000.0 }
+pins = [
+  { number = 1, name = "1", net = "VIC_COLOR", src = "mod" },
+  { number = 2, name = "2", net = "GND", src = "mod" },
+]
+
+[[components]]
+designator = "M1-L1"
+part = "Choke 22 uH, colour input"
+kind = "resistor"
+inside = "M1"
+pos_mm = [253.8, 23.8]
+size_mm = [6.4, 2.4]
+sources = ["mod", "md6"]
+params = { ohms = 1.0 }
+pins = [
+  { number = 1, name = "1", net = "VIC_COLOR", src = "mod" },
+  { number = 2, name = "2", net = "MOD_COL_A", src = "mod" },
+]
+
+[[components]]
+designator = "M1-C1"
+part = "Ceramic capacitor 330 pF, colour coupling"
+kind = "capacitor"
+inside = "M1"
+pos_mm = [245.8, 23.8]
+size_mm = [6.4, 2.4]
+sources = ["mod", "md6"]
+params = { uf = 0.000330 }
+pins = [
+  { number = 1, name = "1", net = "MOD_COL_A", src = "mod" },
+  { number = 2, name = "2", net = "MOD_COL_B", src = "mod" },
+]
+
+[[components]]
+designator = "M1-C2"
+part = "Ceramic capacitor 150 pF, colour filter"
+kind = "capacitor"
+inside = "M1"
+pos_mm = [237.8, 23.8]
+size_mm = [6.4, 2.4]
+sources = ["mod", "md6"]
+params = { uf = 0.000150 }
+pins = [
+  { number = 1, name = "1", net = "MOD_COL_B", src = "mod" },
+  { number = 2, name = "2", net = "GND", src = "mod" },
+]
+
+[[components]]
+designator = "M1-R2"
+part = "Resistor 3.3 k, base bias of Q1"
+kind = "resistor"
+inside = "M1"
+pos_mm = [229.8, 23.8]
+size_mm = [6.4, 2.4]
+sources = ["mod", "md6"]
+params = { ohms = 3300.0 }
+pins = [
+  { number = 1, name = "1", net = "+5V", src = "mod" },
+  { number = 2, name = "2", net = "MOD_COL_B", src = "mod" },
+]
+
+[[components]]
+designator = "M1-R3"
+part = "Resistor 5.6 k, base bias of Q1"
+kind = "resistor"
+inside = "M1"
+pos_mm = [221.8, 23.8]
+size_mm = [6.4, 2.4]
+sources = ["mod", "md6"]
+params = { ohms = 5600.0 }
+pins = [
+  { number = 1, name = "1", net = "MOD_COL_B", src = "mod" },
+  { number = 2, name = "2", net = "GND", src = "mod" },
+]
+
+[[components]]
+designator = "M1-Q1"
+part = "NPN transistor 2SC2405, colour amplifier"
+kind = "npn"
+inside = "M1"
+pos_mm = [262.7, 30.2]
+size_mm = [4.6, 3.6]
+sources = ["mod", "md6"]
+params = { vbe = 0.65, vce_sat = 0.2 }
+pins = [
+  { number = 1, name = "E", net = "MOD_COL_E", src = "mod" },
+  { number = 2, name = "C", net = "+5V", src = "mod" },
+  { number = 3, name = "B", net = "MOD_COL_B", src = "mod" },
+]
+
+[[components]]
+designator = "M1-R4"
+part = "Resistor 180, colour output"
+kind = "resistor"
+inside = "M1"
+pos_mm = [253.8, 30.8]
+size_mm = [6.4, 2.4]
+sources = ["mod", "md6"]
+params = { ohms = 180.0 }
+pins = [
+  { number = 1, name = "1", net = "MOD_COL_E", src = "mod" },
+  { number = 2, name = "2", net = "COLOR_OUT", src = "mod" },
+]
+
+[[components]]
+designator = "M1-R5"
+part = "Resistor 150, colour output"
+kind = "resistor"
+inside = "M1"
+pos_mm = [245.8, 30.8]
+size_mm = [6.4, 2.4]
+sources = ["mod", "md6"]
+params = { ohms = 150.0 }
+pins = [
+  { number = 1, name = "1", net = "COLOR_OUT", src = "mod" },
+  { number = 2, name = "2", net = "GND", src = "mod" },
+]
+
+[[components]]
+designator = "M1-C6"
+part = "Ceramic capacitor 68 pF, mixes the colour into composite"
+kind = "capacitor"
+inside = "M1"
+pos_mm = [237.8, 30.8]
+size_mm = [6.4, 2.4]
+sources = ["mod", "md6"]
+params = { uf = 0.000068 }
+pins = [
+  { number = 1, name = "1", net = "MOD_COL_E", src = "mod" },
+  { number = 2, name = "2", net = "COMP_OUT", src = "mod" },
+]
+
+[[components]]
+designator = "M1-R7"
+part = "Resistor 150, luminance output"
+kind = "resistor"
+inside = "M1"
+pos_mm = [229.8, 30.8]
+size_mm = [6.4, 2.4]
+sources = ["mod", "md6"]
+params = { ohms = 150.0 }
+pins = [
+  { number = 1, name = "1", net = "MOD_LUM_E", src = "mod" },
+  { number = 2, name = "2", net = "LUM_OUT", src = "mod" },
+]
+
+[[components]]
+designator = "M1-R12"
+part = "Resistor 150, luminance output"
+kind = "resistor"
+inside = "M1"
+pos_mm = [221.8, 30.8]
+size_mm = [6.4, 2.4]
+sources = ["mod", "md6"]
+params = { ohms = 150.0 }
+pins = [
+  { number = 1, name = "1", net = "LUM_OUT", src = "mod" },
+  { number = 2, name = "2", net = "GND", src = "mod" },
 ]

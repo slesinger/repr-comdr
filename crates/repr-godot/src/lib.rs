@@ -206,6 +206,7 @@ impl RepairBench {
             d.set("unreadable", unreadable);
             d.set("off_board", c.off_board);
             d.set("plugged", effort::is_plugged(c));
+            d.set("inside", c.inside.as_deref().unwrap_or(""));
             d.set("connector", c.kind == c64_hw::ComponentKind::Connector);
             d.set("pos_mm", Vector2::new(c.pos_mm[0], c.pos_mm[1]));
             d.set("size_mm", Vector2::new(c.size_mm[0], c.size_mm[1]));
@@ -295,6 +296,33 @@ impl RepairBench {
                     .collect()
             })
             .unwrap_or_default()
+    }
+
+    /// The TV's picture has its colours. True while there is no picture.
+    #[func]
+    fn colour(&self) -> bool {
+        self.sim.as_ref().is_none_or(|s| s.symptoms().colour)
+    }
+
+    /// The lid of the RF modulator is off.
+    #[func]
+    fn lid_off(&self) -> bool {
+        self.sim.as_ref().is_some_and(Simulation::lid_off)
+    }
+
+    /// Take the lid off the RF modulator, or put it back. "" or the reason.
+    #[func]
+    fn set_lid(&mut self, off: bool) -> GString {
+        match self.sim.as_mut().map(|s| s.set_lid(off)) {
+            None => GString::from("no case loaded"),
+            Some(Ok(())) => {
+                if off {
+                    self.charge("Open the modulator", effort::COST_LID);
+                }
+                GString::new()
+            }
+            Some(Err(e)) => GString::from(e.as_str()),
+        }
     }
 
     /// "off" | "dead_keys" | "ok": typing at READY works for every key.
@@ -1012,7 +1040,7 @@ impl RepairBench {
     fn frame_rgba(&self) -> PackedByteArray {
         self.sim
             .as_ref()
-            .and_then(Simulation::frame)
+            .and_then(Simulation::tv_frame)
             .map(|f| PackedByteArray::from(f.rgba.as_slice()))
             .unwrap_or_default()
     }
@@ -1272,6 +1300,7 @@ impl RepairBench {
         d.set("bridge", i64::from(effort::COST_BRIDGE));
         d.set("hint", i64::from(effort::COST_HINT));
         d.set("clean_keys", i64::from(effort::COST_CLEAN_KEYS));
+        d.set("lid", i64::from(effort::COST_LID));
         d.set("clean_contacts", i64::from(effort::COST_CLEAN_CONTACTS));
         d
     }
