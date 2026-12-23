@@ -905,8 +905,19 @@ func _initialize() -> void:
 	scene._load_case("007_shorted_sid_supply_cap")
 	await process_frame
 	check(scene.board_root.get_node_or_null("Dirt") != null, "board has its layer of dust and grime")
-	check(scene.BoardWear.level_for("007_shorted_sid_supply_cap") == scene.BoardWear.level_for(
-		"007_shorted_sid_supply_cap"), "same job, same dirt")
+	# Every job comes in with its own amount of dirt (#145).
+	var mm: Vector2 = scene.bench.board_size_mm()
+	var rolls := range(200).map(func(i: int) -> Dictionary: return scene.BoardWear.roll(i, mm))
+	var dusts := rolls.map(func(r: Dictionary) -> float: return r.dust)
+	check(dusts.min() < 0.12 and dusts.max() > 0.95, "from nearly clean to filthy: %.2f to %.2f" % [dusts.min(), dusts.max()])
+	check(rolls.any(func(r: Dictionary) -> bool: return r.spills.is_empty())
+		and rolls.any(func(r: Dictionary) -> bool: return r.spills.size() > 5), "spills on some boards")
+	check(rolls.all(func(r: Dictionary) -> bool: return r.spills.all(func(q: Dictionary) -> bool:
+		return Rect2(Vector2.ZERO, mm).has_point(q.at))), "all spills on the board")
+	check(scene.BoardWear.roll(5, mm) == rolls[5], "the same seed gives the same dirt")
+	var first_dirt: int = scene.dirt_seed
+	scene._load_case("007_shorted_sid_supply_cap")
+	check(scene.dirt_seed != first_dirt, "the same job again: other dirt")
 	check(scene.stains.has("C66") and scene.stains["C66"].get_meta("kind") == "residue",
 		"shorted C66 shows dried electrolyte")
 	check(not scene.stains.has("U9"), "nothing on a healthy part")

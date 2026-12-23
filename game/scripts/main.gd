@@ -91,7 +91,9 @@ const Keyboard = preload("res://scripts/keyboard.gd")
 const C64Case = preload("res://scripts/c64c_case.gd")
 const Workspace = preload("res://scripts/workspace.gd")
 const PowerCable = preload("res://scripts/power_cable.gd")
-var case_id := ""  # the loaded case: seeds the board's dirt
+var case_id := ""  # the loaded case
+var dirt_seed := 0  # rolled for every job that comes in (#145)
+var dirt := {}  # see BoardWear.roll
 var stains := {}  # designator -> stain node (soot, electrolyte) on the board
 var _glance_t := 0.0
 var photo_nodes := {}  # designator -> photo quad on top of the board part
@@ -248,6 +250,7 @@ func _build_board() -> void:
 	component_data.clear()
 	stains.clear()
 	cleaning = Cleaning.new(bench.board_size_mm())
+	dirt = BoardWear.roll(dirt_seed, bench.board_size_mm())
 	_show_clean_state()
 	smell_map = null
 	_show_smells()
@@ -272,8 +275,13 @@ func _build_board() -> void:
 		board_root.add_child(BoardWear.dirt_node(
 			board_model.face_mesh(o0, MM, BOARD_TOP + 0.0016 + BoardWear.LIFT),
 			board_model.face_mesh(o0, MM, BOARD_TOP - BoardWear.LIFT),
-			case_id, size_mm.x / size_mm.y, cleaning))
-		part_dust = BoardWear.part_material(case_id, size_mm.x / size_mm.y, cleaning)
+			dirt, size_mm.x / size_mm.y, cleaning))
+		for i in dirt.spills.size():
+			var s: Dictionary = dirt.spills[i]
+			board_root.add_child(BoardWear.stain_node(s.kind,
+				o0 + Vector3(s.at.x * MM, BOARD_TOP + 0.0016, s.at.y * MM), Vector2(s.size, s.size) * MM,
+				dirt_seed + i, cleaning))
+		part_dust = BoardWear.part_material(dirt, size_mm.x / size_mm.y, cleaning)
 	else:
 		_box(board_root, Vector3(size_mm.x * MM, 0.0016, size_mm.y * MM),
 			Vector3(0, BOARD_TOP + 0.0008, 0), Color(0.1, 0.35, 0.18))
@@ -1312,6 +1320,7 @@ func _load_case(id: String, hidden := false) -> void:
 		push_error("unknown case " + id)
 		return
 	case_id = id
+	dirt_seed = randi()
 	job_hidden = hidden
 	var info: Dictionary = bench.case_info()
 	if hidden:
@@ -4038,7 +4047,7 @@ func _on_wait() -> void:
 func _on_thermal(on: bool) -> void:
 	thermal_on = on
 	if part_dust != null:  # dust would tint the false colours
-		part_dust.set_shader_parameter("level", 0.0 if on else BoardWear.level_for(case_id))
+		part_dust.set_shader_parameter("level", 0.0 if on else dirt.dust)
 	for d in photo_nodes:
 		photo_nodes[d].visible = not on
 	if on:
