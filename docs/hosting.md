@@ -7,7 +7,7 @@ databázi, stačí běžný webhosting. Hra pak běží na `https://hondani.com/
 
 Web `hondani.com` je složka `public/` v repozitáři
 [slesinger/doom](https://github.com/slesinger/doom). Vercel ho nasadí po každém
-pushi do jeho `main`. Hra v něm není uložená, stáhne se při nasazení:
+pushi do jeho `master`. Hra v něm není uložená, stáhne se při nasazení:
 
 1. Workflow [„Web“](../.github/workflows/web.yml) v tomto repozitáři hru sestaví
    a dá ji do větve `web-dist` (vždy jediný commit, bez historie). Spouští se
@@ -18,7 +18,7 @@ pushi do jeho `main`. Hra v něm není uložená, stáhne se při nasazení:
 
 **Nová verze hry:** spusť workflow „Web“ a pak ve Vercelu *Deployments → poslední
 nasazení → Redeploy*. Druhý krok jde zautomatizovat: ve Vercelu *Settings → Git →
-Deploy Hooks* vytvoř hook pro větev `main` a jeho adresu ulož tady na GitHubu do
+Deploy Hooks* vytvoř hook pro větev `master` a jeho adresu ulož tady na GitHubu do
 *Settings → Secrets and variables → Actions* jako `VERCEL_DEPLOY_HOOK`.
 
 HTTPS, typ `.wasm` i `Cache-Control` nastavuje Vercel sám. Zbytek návodu je pro
