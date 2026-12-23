@@ -57,7 +57,7 @@ notarizaci je potřeba Apple Developer účet (99 USD/rok), řeší se v presetu
 
 ### Web
 
-Jak hru dostat na `hondani.com/repr-cmdr`, popisuje [hosting.md](hosting.md).
+Jak hru dostat na `hondani.com/repr-comdr`, popisuje [hosting.md](hosting.md).
 Jednorázová příprava:
 
 ```
@@ -103,6 +103,6 @@ macOS balíček
 (2026-12-22) postavil workflow „Package“ bez chyb, na Macu ho zatím nikdo nespustil.
 
 Web (2026-12-21): hra běžela v Chromiu bez grafické karty, ze složky
-`/repr-cmdr/`: načtení, ovládání, zapnutí stroje, výběr souboru s ROM. Firefox,
+`/repr-comdr/`: načtení, ovládání, zapnutí stroje, výběr souboru s ROM. Firefox,
 Safari, telefon, zvuk poslechem a plynulost na běžném počítači zatím nikdo
 nezkoušel.

@@ -1,7 +1,7 @@
-# Hosting webové verze na hondani.com/repr-cmdr
+# Hosting webové verze na hondani.com/repr-comdr
 
 Webová verze je složka statických souborů. Na serveru nepotřebuje PHP, Node ani
-databázi, stačí běžný webhosting. Hra pak běží na `https://hondani.com/repr-cmdr/`.
+databázi, stačí běžný webhosting. Hra pak běží na `https://hondani.com/repr-comdr/`.
 
 ## Jak je to na hondani.com (Vercel)
 
@@ -13,7 +13,7 @@ pushi do jeho `master`. Hra v něm není uložená, stáhne se při nasazení:
    a dá ji do větve `web-dist` (vždy jediný commit, bez historie). Spouští se
    ručně (*Actions → Web → Run workflow*, větev `main`) nebo tagem `v*`.
 2. Vercel při nasazení webu spustí `tools/fetch-repr-comdr.sh` z repozitáře
-   `doom`. Ten větev `web-dist` stáhne do `public/repr-cmdr/`. Když se to
+   `doom`. Ten větev `web-dist` stáhne do `public/repr-comdr/`. Když se to
    nepovede, nasazení skončí chybou a na webu zůstane předchozí verze.
 
 **Nová verze hry:** spusť workflow „Web“ a pak ve Vercelu *Deployments → poslední
@@ -37,15 +37,15 @@ Balíček má asi 12 MB, po rozbalení asi 42 MB.
 
 1. Rozbal zip. Uvnitř je jedna složka `repr-comdr-<verze>-web`.
 2. V kořeni webu (`public_html`, `www` nebo `/var/www/hondani.com`) založ složku
-   **`repr-cmdr`**. Pozor na název: adresa je `cmdr`, projekt `comdr`.
+   **`repr-comdr`**.
 3. Nahraj do ní **obsah** rozbalené složky, ne složku samotnou. `index.html` musí
-   ležet přímo v `repr-cmdr/`. FTP klient musí přenášet binárně.
+   ležet přímo v `repr-comdr/`. FTP klient musí přenášet binárně.
 
 S přístupem přes SSH (uživatele a cestu uprav podle svého hostingu):
 
 ```
 unzip build/dist/repr-comdr-*-web.zip -d /tmp/web
-rsync -av --delete /tmp/web/repr-comdr-*-web/ UZIVATEL@hondani.com:/var/www/hondani.com/repr-cmdr/
+rsync -av --delete /tmp/web/repr-comdr-*-web/ UZIVATEL@hondani.com:/var/www/hondani.com/repr-comdr/
 ```
 
 `--delete` smaže v cílové složce vše, co není v balíčku. Zkontroluj proto cestu,
@@ -67,7 +67,7 @@ Hlavičky COOP/COEP potřeba **nejsou**, hra je sestavená bez vláken.
 
 ### Apache (většina webhostingů)
 
-Soubor `.htaccess` do složky `repr-cmdr/`:
+Soubor `.htaccess` do složky `repr-comdr/`:
 
 ```apache
 AddType application/wasm .wasm
@@ -91,10 +91,10 @@ AddType application/octet-stream .pck
 Do bloku `server { … }` pro hondani.com:
 
 ```nginx
-location = /repr-cmdr { return 301 /repr-cmdr/; }
+location = /repr-comdr { return 301 /repr-comdr/; }
 
-location /repr-cmdr/ {
-    root /var/www/hondani.com;      # soubory jsou v /var/www/hondani.com/repr-cmdr/
+location /repr-comdr/ {
+    root /var/www/hondani.com;      # soubory jsou v /var/www/hondani.com/repr-comdr/
     index index.html;
     types {
         text/html                html;
@@ -115,10 +115,10 @@ Pak `sudo nginx -t && sudo systemctl reload nginx`.
 ## 4. Zkontrolovat
 
 ```
-curl -sI https://hondani.com/repr-cmdr/                   # 200
-curl -sI https://hondani.com/repr-cmdr/index.wasm         # Content-Type: application/wasm
+curl -sI https://hondani.com/repr-comdr/                   # 200
+curl -sI https://hondani.com/repr-comdr/index.wasm         # Content-Type: application/wasm
 curl -s -o /dev/null -w '%{size_download}\n' -H 'Accept-Encoding: gzip' \
-  https://hondani.com/repr-cmdr/index.side.wasm           # s kompresí výrazně méně než 36 MB
+  https://hondani.com/repr-comdr/index.side.wasm           # s kompresí výrazně méně než 36 MB
 ```
 
 Potom hru otevři v prohlížeči: má naběhnout stůl s deskou, jít zapnout stroj a po
@@ -134,7 +134,7 @@ prvním kliknutí hrát zvuk (dřív ho prohlížeč nepustí).
 ## 5. Aktualizace
 
 Sestav nový balíček a nahraj ho přes starý. Kterou verzi server nabízí, ukáže
-`https://hondani.com/repr-cmdr/VERSION.txt`.
+`https://hondani.com/repr-comdr/VERSION.txt`.
 
 ## ROM a data hráčů
 
