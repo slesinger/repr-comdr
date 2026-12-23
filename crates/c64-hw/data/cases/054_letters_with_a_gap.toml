@@ -1,0 +1,30 @@
+id = "054_letters_with_a_gap"
+board = "250469"
+title = "Letters with a stripe missing"
+customer = "The computer works but every letter has a thin gap in it, always in the same place, from top to bottom. It is hard to read."
+difficulty = 2
+# One data output of the character ROM is stuck low.
+faults = [ { kind = "stuck_pin", component = "U5", pin = 13, level = "low" } ]
+background = """
+The character ROM delivers the shape of each letter as eight rows of eight
+dots, and each data pin is one column of dots. D3 is stuck low, so the same
+column is missing from every character. The memory holds the right letters;
+only the picture is damaged. The diagnostic cartridge brings its own letters
+and looks perfect, which is the proof that the VIC-II is good. The pin is made
+up for the game.
+"""
+sources = [
+  "https://www.commodore.ca/manuals/funet/cbm/documents/repair/troubleshooting-c64.txt (garbage where the start-up text should be: character ROM)",
+  "https://www.breadbox64.com/c64-repair-logs/commodore64c/assy-250469-rev-4-1 (character ROM U5 replaced)",
+  "https://www.zimmers.net/anonftp/pub/cbm/documents/chipdata/2332.zip (2332 pin configuration: pin 13 = D3)",
+]
+
+# What Petr says when the player calls him, in the order of the repair (see hints.rs).
+[[hints]]
+to = "U5"
+done = ["Plug repr-comdr diagnostic cartridge"]
+say = "The same gap in every letter. Plug in the diagnostic cartridge: it brings its own letters. If those are whole, the video chip is good."
+
+[[hints]]
+to = "U5"
+say = "Whole letters from the cartridge, broken ones from the computer. They come from the character ROM. Replace U5."

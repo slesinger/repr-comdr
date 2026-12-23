@@ -1,0 +1,35 @@
+id = "033_device_not_present"
+board = "250469"
+title = "?DEVICE NOT PRESENT"
+customer = "It says DEVICE NOT PRESENT whatever I do. The drive also no longer resets when I switch the computer on. Everything on the user port still works."
+difficulty = 3
+# The 7406 that drives the serial bus is dead.
+faults = [ { kind = "dead", component = "U22" } ]
+background = """
+The CIA does not drive the serial bus itself: ATN, CLK, DATA and the reset of
+the drive go through the open collector inverters of the 7406 U22. In the
+documented repair both CIAs tested fine outside the board, but a good 1541 was
+not reset at power-on, and that signal also passes U22; the tester found
+several dead gates. A cable pulled in or out with the power on is a common way
+to kill it.
+"""
+sources = [
+  "https://retrorepairsandrefurbs.com/2021/08/01/commodore-64-assy-250469-board-repairs/ (board #4: 7406 at U22, gates 2, 3, 5 and 6 failed)",
+  "https://ist.uwaterloo.ca/~schepers/MJK/dnp.html (device not present: diodes, 7406, CIA)",
+  "https://www.zimmers.net/anonftp/pub/cbm/schematics/computers/c64/250469-rev.B-left-corrected2.gif (U22 on the serial port)",
+]
+
+# What Petr says when the player calls him, in the order of the repair (see hints.rs).
+[[hints]]
+to = "U22"
+done = ["Plug repr-comdr diagnostic cartridge", "Try U2 in another C64"]
+say = "First rule out CIA 2: it drives the serial port. The diagnostic cartridge will tell."
+
+[[hints]]
+to = "U22"
+done = ["CN4 pin 6", "CN4 pin 5", "U22 pin 14", "CN4 pin 4"]
+say = "CIA 2 is good. The customer gave you the clue: the drive gets no reset either. What do the drive's reset and data lines share? Look at the schematic around CN4."
+
+[[hints]]
+to = "U22"
+say = "All those lines go through one chip, the 7406. It has 5 V and does not drive. Replace U22."

@@ -1,0 +1,29 @@
+id = "027_dead_clock"
+board = "250469"
+title = "A new video chip didn't help"
+customer = "No picture, no signal. I read on a forum that it must be the video chip, so I bought one and had it soldered in. Exactly the same."
+difficulty = 3
+# The 8701 clock generator is dead, so the VIC-II has no clock.
+faults = [ { kind = "dead", component = "U20" } ]
+background = """
+The 8701 clock generator U20 turns the crystal into the colour clock and the
+dot clock. Without them the VIC-II cannot run, the CPU gets no PHI0, and the
+TV finds no signal. It looks just like a dead VIC-II. The logic probe tells
+them apart: here U7 pins 21 and 22, the clocks going into the VIC-II, do not
+move.
+"""
+sources = [
+  "https://www.commodore.ca/manuals/funet/cbm/documents/repair/troubleshooting-c64.txt (blank screen: 8701 master oscillator)",
+  "https://www.classic-computing.de/?p=794 (picture frequency far off: clock generator)",
+  "https://retrotechwiki.com/Commodore_64C_Troubleshooting_Guide (U7 pin 21 colour clock, pin 22 dot clock)",
+]
+
+# What Petr says when the player calls him, in the order of the repair (see hints.rs).
+[[hints]]
+to = "U20"
+done = ["U7 pin 22", "U7 pin 21"]
+say = "The new video chip is most likely fine, it just gets nothing to work with. Check its clocks with the logic probe: U7 pins 21 and 22."
+
+[[hints]]
+to = "U20"
+say = "Both clocks are still. They come from the small chip beside it, the 8701. Replace U20."

@@ -1,0 +1,34 @@
+id = "041_reset_held_low"
+board = "250469"
+title = "The reset that never ends"
+customer = "Black screen. I had a reset button added on the back, and I think he slipped with the wire while it was running. The button is gone again but the computer stays black."
+difficulty = 4
+# The reset output of the 7406 is shorted low.
+faults = [ { kind = "stuck_pin", component = "U22", pin = 2, level = "low" } ]
+background = """
+The output of U22 that drives the CPU reset, pin 2, is shorted to ground
+inside the chip. Its input on pin 1 is low, so the inverter should let the
+line go high; it stays low. That is what tells this case from a dead U23 or a
+bad C43, where pin 1 is wrong already. U22 is an ordinary 7406. The pin is
+made up for the game.
+"""
+sources = [
+  "https://ist.uwaterloo.ca/~schepers/MJK/blackscreen.html (reset line stuck low)",
+  "https://retrorepairsandrefurbs.com/2021/08/01/commodore-64-assy-250469-board-repairs/ (boards #1 and #4: failed 7406 at U22)",
+  "https://www.zimmers.net/anonftp/pub/cbm/schematics/computers/c64/250469-rev.B-left-corrected2.gif (U22 pins 1/2 drive /RES)",
+]
+
+# What Petr says when the player calls him, in the order of the repair (see hints.rs).
+[[hints]]
+to = "U22"
+done = ["U6 pin 40"]
+say = "Somebody played with the reset. Check it at the CPU: U6 pin 40 should be high."
+
+[[hints]]
+to = "U22"
+done = ["U22 pin 1", "U22 pin 2"]
+say = "It is held low. U22 drives it, and U22 is an inverter: compare its input, pin 1, with its output, pin 2."
+
+[[hints]]
+to = "U22"
+say = "Low goes in and low comes out. That is not what an inverter does. Replace U22."

@@ -1,0 +1,33 @@
+id = "035_row_one"
+board = "250469"
+title = "Every other key"
+customer = "The keys W, R, Y, I, P, the star, the left arrow and RETURN are dead. A shop has already changed the chip for the keyboard. They charged me and it still doesn't work."
+difficulty = 4
+# The trace of keyboard row PB1 is broken at CIA 1; the CIA is good.
+faults = [ { kind = "open_trace", component = "U1", pin = 11 } ]
+background = """
+All these keys share row PB1 of the matrix, one single line from the keyboard
+connector pin 11 to CIA 1 pin 11. The chip is the obvious suspect, and in the
+documented repair it was replaced for nothing: the copper trace between the
+two was broken. A wire on the back of the board fixed it. The keys and the
+broken line are those of the original log.
+"""
+sources = [
+  "https://www.breadbox64.com/c64-repair-logs/commodore64c/assy-250469-rev-a-2/ (same keys, U1 replaced in vain, broken trace bridged with a wire)",
+  "https://www.c64-wiki.com/wiki/Keyboard (keyboard matrix: these keys share PB1)",
+]
+
+# What Petr says when the player calls him, in the order of the repair (see hints.rs).
+[[hints]]
+to = "U1"
+done = ["Plug test harness"]
+say = "Look the keys up in the matrix: one row, PB1. Now find out on which side of the connector the fault is. Plug the test harness in and run the diagnostic cartridge."
+
+[[hints]]
+to = "U1"
+done = ["Ohms U1 pin 11", "Magnify U1"]
+say = "The board fails without the keyboard, on bit 1, and the chip is new. So measure the line itself: ohms from U1 pin 11 to CN1 pin 11."
+
+[[hints]]
+to = "U1"
+say = "Open. The trace at U1 pin 11 is broken, the chip was innocent all along. Solder a wire bridge to that pin."

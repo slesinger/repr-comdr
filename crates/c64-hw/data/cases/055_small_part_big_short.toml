@@ -1,0 +1,34 @@
+id = "055_small_part_big_short"
+board = "250469"
+title = "The tiny one"
+customer = "It died with a small puff of smoke. The light doesn't come on now. The power supply is good, I tried it on another computer."
+difficulty = 3
+# A shorted capacitor pulls the whole 5 V rail down.
+faults = [ { kind = "short", component = "C36" } ]
+background = """
+C36 is one of the capacitors that smooth the 5 V rail, a small electrolytic
+near the VIC-II. It has shorted and pulls the whole rail down to less than
+half a volt. The power supply limits its current and nothing starts. No chip
+is broken. With the power off +5 V to ground measures 0.3 ohm, everywhere the
+same, so the ohmmeter does not say where. The eye, the nose and the thermal
+camera do. A typical failure, not one documented repair.
+"""
+sources = [
+  "https://www.zimmers.net/anonftp/pub/cbm/schematics/computers/c64/250469-rev.B-left-corrected2.gif (C36 47 uF on +5 V)",
+  "https://retrotechwiki.com/Commodore_64C_Capacitor_Replacement_Guide (250469 electrolytics)",
+]
+
+# What Petr says when the player calls him, in the order of the repair (see hints.rs).
+[[hints]]
+to = "C36"
+done = ["PSU pin 4", "CN7 pin 4", "U6 pin 6"]
+say = "The supply works elsewhere? Then something here pulls it down. Measure the 5 V with the machine on."
+
+[[hints]]
+to = "C36"
+done = ["Thermal camera", "Sniff over the board", "Magnify C36", "Sniff C36"]
+say = "Under half a volt, that is a short. The ohmmeter shows it everywhere the same. Use the thermal camera or your nose: the part with the short gets hot."
+
+[[hints]]
+to = "C36"
+say = "There it is, a small capacitor by the video chip. Replace C36."

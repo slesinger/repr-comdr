@@ -1,0 +1,29 @@
+id = "026_dead_vic"
+board = "250469"
+title = "No signal"
+customer = "The light is on but the TV says there is no signal. Not a black picture, no picture at all."
+difficulty = 2
+# The VIC-II is dead; the clock generator is fine.
+faults = [ { kind = "dead", component = "U7" } ]
+background = """
+The VIC-II makes the picture, and it also divides the dot clock down to the 1
+MHz PHI0 the CPU runs on. When it dies there is no sync for the TV and no
+clock for the CPU: everything stops. The clock generator U20 gives the same
+symptom, so look at the dot clock on U7 pin 22 first: it still pulses here,
+which clears U20. The case is a typical failure, not one documented repair.
+"""
+sources = [
+  "https://www.commodore.ca/manuals/funet/cbm/documents/repair/troubleshooting-c64.txt (blank screen without border, sometimes garbage: VIC)",
+  "https://retrotechwiki.com/Commodore_64C_Troubleshooting_Guide (E board: VIC-II U7 or clock generator U20)",
+  "https://www.zimmers.net/anonftp/pub/cbm/schematics/computers/c64/250469-rev.B-left-corrected2.gif (U7, U20)",
+]
+
+# What Petr says when the player calls him, in the order of the repair (see hints.rs).
+[[hints]]
+to = "U7"
+done = ["U7 pin 22", "U6 pin 1"]
+say = "No sync at all: that is the VIC-II or its clock. Put the logic probe on U7 pin 22, the dot clock from U20."
+
+[[hints]]
+to = "U7"
+say = "The dot clock arrives and nothing comes back: U6 pin 1 has no clock either, and the VIC-II makes that one. Replace U7."

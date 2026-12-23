@@ -1,0 +1,35 @@
+id = "034_wrong_colours"
+board = "250469"
+title = "The colours are off"
+customer = "It works, but the letters are the wrong colour. Not the letters themselves, those are fine. In games people have blue faces."
+difficulty = 3
+# One bit of the colour RAM inside the Super PLA is stuck.
+faults = [ { kind = "stuck_pin", component = "U8", pin = 19, level = "low" } ]
+background = """
+Each character on the screen has its own colour, four bits kept in the colour
+RAM. On earlier boards that is a separate 2114; on the Rev B 250469 it sits
+inside the Super PLA U8, which feeds the VIC-II over four lines of its own,
+pins 18 to 21. One of them is stuck low here, so all colours that need that
+bit come out wrong. The program itself runs well, and the diagnostic cartridge
+names the bad bit of the colour RAM. The pin is made up for the game.
+"""
+sources = [
+  "https://retrorepairsandrefurbs.com/2021/08/01/commodore-64-assy-250469-board-repairs/ (boards #3 and #6: failed colour RAM; board #8: 252535-01 with the colour RAM inside)",
+  "https://blog.retroleum.co.uk/electronics-articles/commodore-64-breadbin-common-faults/ (flickering character colours: colour RAM)",
+  "https://www.zimmers.net/anonftp/pub/cbm/schematics/computers/c64/250469-rev.B-left-corrected2.gif (U8 pins 18-21 to U7 pins 38-35)",
+]
+
+# What Petr says when the player calls him, in the order of the repair (see hints.rs).
+[[hints]]
+to = "U8"
+done = ["Plug repr-comdr diagnostic cartridge"]
+say = "Shapes good, colours bad: that is the colour memory. The diagnostic cartridge has a line COLOR RAM."
+
+[[hints]]
+to = "U8"
+done = ["U8 pin 19", "Magnify U8", "Magnify U7"]
+say = "Bad, bit 1. Do not look for a 2114, this board has none. Find the lines D8 to D11 on the schematic: they leave the big chip U8 on pins 18 to 21."
+
+[[hints]]
+to = "U8"
+say = "The colour RAM lives inside the Super PLA. No way around it: replace U8."

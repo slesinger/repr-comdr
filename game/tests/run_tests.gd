@@ -419,7 +419,8 @@ func _initialize() -> void:
 		"random job title hidden: " + scene.ui.title.text)
 	check(scene.ui.case_select.selected == -1, "case dropdown hides the random job")
 	check(scene.ui.customer.text.length() > 5, "customer story shown")
-	for f in ["002_blown_fuse:F1", "004_char_rom:U5", "020_space_bar:KB1"]:
+	for f in ["002_blown_fuse:F1", "004_char_rom:U5", "020_space_bar:KB1", "022_worn_switch:SW1",
+			"023_dead_brick:PSU", "024_tired_keys:KB1"]:
 		if job.get("id", "") == f.get_slice(":", 0):
 			scene._select(f.get_slice(":", 1))
 			scene._on_replace()
@@ -427,6 +428,26 @@ func _initialize() -> void:
 	check(not scene.job_hidden and scene.ui.title.text == job.get("title", ""),
 		"fixed random job reveals the case: " + scene.ui.title.text)
 	check(scene.ui.log.text.contains(job.get("id", "?")), "log names the case: " + scene.ui.log.text)
+
+	# The serial and cassette ports have their own symptoms.
+	scene._load_case("047_wobbly_socket")
+	scene.ui.power.button_pressed = true
+	scene.bench.wait(2.0)
+	scene._refresh()
+	check(scene.ui.sym_disk.text == "DEVICE NOT PRESENT", "disk symptom: " + scene.ui.sym_disk.text)
+	check(scene.ui.sym_tape.text == "ok", "tape symptom: " + scene.ui.sym_tape.text)
+	scene.ui.power.button_pressed = false
+	scene._select("CN4")
+	scene.ui.pin_select.select(scene.ui.pin_select.get_item_index(5))
+	scene._on_reflow()
+	check(scene.bench.evaluate() == "fixed", "the socket's pin is resoldered: " + scene.ui.log.text)
+	scene._load_case("049_runaway_tape")
+	scene.ui.power.button_pressed = true
+	scene.bench.wait(2.0)
+	scene._refresh()
+	check(scene.ui.sym_tape.text == "NEVER STOPS", "tape symptom: " + scene.ui.sym_tape.text)
+	check(scene.ui.sym_disk.text == "ok", "disk symptom: " + scene.ui.sym_disk.text)
+	scene.ui.power.button_pressed = false
 
 	# Harder levels (#21): worn markings hide the part number and its docs.
 	scene._load_case("009_nephew_repair")

@@ -1,0 +1,50 @@
+id = "056_three_layers"
+board = "250469"
+title = "One thing after another"
+customer = "Bought at a flea market as 'untested'. No light, nothing. I want it alive, whatever it takes."
+difficulty = 5
+# Switch, shorted ROM and RAM: each fault hides the next one.
+faults = [
+  { kind = "open", component = "SW1" },
+  { kind = "short", component = "U4" },
+  { kind = "stuck_pin", component = "U11", pin = 3, level = "low" },
+]
+background = """
+Three faults on top of each other, each hiding the next, as in a real repair
+log of a 250469. The switch SW1 lets no 5 V through. With a new switch the ROM
+U4 pulls the rail down and gets extremely hot. With U4 replaced the screen is
+still black, and the diagnostic cartridge reports a bad bit in U11. The writer
+of the log suspected a bad power supply as the root cause. In the game U4 is a
+plain short and the RAM fault is one data pin.
+"""
+sources = [
+  "https://breadbox64.com/c64-repair-logs/commodore64c/assy-250469-rev-3-2/ (power switch, then 251913 at U4 extremely hot, then RAM U10/U11)",
+]
+
+# What Petr says when the player calls him, in the order of the repair (see hints.rs).
+[[hints]]
+to = "SW1"
+done = ["SW1 pin 5", "CN7 pin 4"]
+say = "Untested means tested and dead. Start at the socket: is there 5 V on CN7 pin 4, and does it get through the switch to SW1 pin 5?"
+
+[[hints]]
+to = "SW1"
+say = "It goes in and does not come out. Replace SW1, and then we'll see what else there is."
+
+[[hints]]
+to = "U4"
+done = ["Thermal camera", "Touch U4", "Sniff U4", "Magnify U4"]
+say = "Now the 5 V arrives and collapses, something shorts it. Let it run for a moment and look with the thermal camera."
+
+[[hints]]
+to = "U4"
+say = "The ROM is burning hot, and nothing else is. Replace U4."
+
+[[hints]]
+to = "U11"
+done = ["Plug repr-comdr diagnostic cartridge"]
+say = "Light on, screen black. Progress! Now the diagnostic cartridge, and count the flashes."
+
+[[hints]]
+to = "U11"
+say = "Six flashes, data bit 5. Bits 4 to 7 live in U11. Replace U11 and you should be through."

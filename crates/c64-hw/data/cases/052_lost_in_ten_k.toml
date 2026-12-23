@@ -1,0 +1,34 @@
+id = "052_lost_in_ten_k"
+board = "250469"
+title = "The sound stops halfway"
+customer = "No sound. I have some experience: the fuse is good, the 9 V is there, I replaced both the SID and the transistor behind it. I am out of ideas."
+difficulty = 4
+# The resistor between the SID and the audio transistor is open.
+faults = [ { kind = "open", component = "R9" } ]
+background = """
+Between the SID's output and the base of Q3 there is one more part, the 10 k
+resistor R9, and it is open. The logic probe finds life on U9 pin 27 and on R9
+pin 1, and nothing on R9 pin 2 and Q3 pin 3. With the power off R9 measures
+open instead of 10 k. A signal that enters one end of a part and does not
+leave the other: that is the whole art of tracing. The fault is made up for
+the game.
+"""
+sources = [
+  "https://www.zimmers.net/anonftp/pub/cbm/schematics/computers/c64/250469-rev.B-right-corrected2.gif (SID pin 27, R9 10 k, Q3)",
+  "https://homecomputerguy.de/en/2021/12/17/c64c-against-nuclear-power-with-a-to-quiet-sound-chip/ (250469: signal traced from the SID to Q3)",
+]
+
+# What Petr says when the player calls him, in the order of the repair (see hints.rs).
+[[hints]]
+to = "R9"
+done = ["U9 pin 27", "R9 pin 1"]
+say = "They did good work, so trace the signal. Does the SID play? Logic probe on U9 pin 27."
+
+[[hints]]
+to = "R9"
+done = ["Q3 pin 3", "R9 pin 2", "Ohms R9 pin 1"]
+say = "It plays. Next stop is the base of the transistor, Q3 pin 3."
+
+[[hints]]
+to = "R9"
+say = "Nothing arrives. Between those two points there is a single resistor. Measure it if you like, then replace R9."

@@ -1,0 +1,27 @@
+id = "032_dead_cia2"
+board = "250469"
+title = "The drive was fine yesterday"
+customer = "The computer starts but it can't find the disk drive any more, and my printer on the wide port behind is dead too. The drive works on my brother's C64."
+difficulty = 2
+# CIA 2 is dead: no serial port, no user port.
+faults = [ { kind = "dead", component = "U2" } ]
+background = """
+CIA 2 talks to the serial port and to the user port. If both stop at the same
+time, the chip they share is the first suspect; the bus driver U22 has nothing
+to do with the user port. The diagnostic cartridge shows CIA 2 as BAD.
+"""
+sources = [
+  "https://www.commodore.ca/manuals/funet/cbm/documents/repair/troubleshooting-c64.txt (no drive or user port access, cartridge works: U2)",
+  "https://retrotechwiki.com/Commodore_64C_Troubleshooting_Guide (E board: U2)",
+  "https://forums.atariage.com/topic/319968-my-c64-and-1541-arent-talking-to-each-other/ (serial port dead, U2 replaced)",
+]
+
+# What Petr says when the player calls him, in the order of the repair (see hints.rs).
+[[hints]]
+to = "U2"
+done = ["Plug repr-comdr diagnostic cartridge"]
+say = "Drive and user port both gone. They share one chip. The diagnostic cartridge tests it on the line CIA 2."
+
+[[hints]]
+to = "U2"
+say = "CIA 2 is BAD, that is U2 at the edge of the board. Replace U2."

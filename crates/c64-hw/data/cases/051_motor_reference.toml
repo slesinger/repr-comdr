@@ -1,0 +1,34 @@
+id = "051_motor_reference"
+board = "250469"
+title = "The transistor was not it"
+customer = "The tape motor doesn't run. I read about the big transistor and replaced it myself. It still doesn't run. The sound is fine, so the fuse is good."
+difficulty = 4
+# The reference diode of the cassette motor supply is shorted.
+faults = [ { kind = "short", component = "CR1" } ]
+background = """
+Q1 can only pass on what its base allows, and the base sits on the 6.8 V zener
+diode CR1. The diode has shorted, the base is at ground and the motor never
+gets a volt. With the power on, Q2 holds the same point low anyway, so the
+voltmeter sees no difference to a good board. Switch off and measure ohms from
+Q1's base to ground: close to zero. Both CR1 and Q2 could do that; a look at
+the schematic, and taking one of them out, tells which.
+"""
+sources = [
+  "https://www.eevblog.com/forum/repair/c-64-weirdness/msg2126287/ (250469, no motor supply; Q1, CR1 and R1 replaced)",
+  "https://www.zimmers.net/anonftp/pub/cbm/schematics/computers/c64/250469-rev.B-right-corrected2.gif (CR1 6.8 V zener on the base of Q1)",
+]
+
+# What Petr says when the player calls him, in the order of the repair (see hints.rs).
+[[hints]]
+to = "CR1"
+done = ["Ohms Q1 pin 3", "Ohms CR1", "Ohms Q2 pin 2", "Ohms R1"]
+say = "The transistor is new, so look at what controls it. Switch the power off and measure ohms to ground on its base, Q1 pin 3."
+
+[[hints]]
+to = "CR1"
+done = ["Desolder CR1", "Remove CR1", "Desolder Q2", "Remove Q2"]
+say = "A dead short. Two parts connect that point to ground: Q2 and the zener CR1. Take one of them out and measure again."
+
+[[hints]]
+to = "CR1"
+say = "It is the zener. It should stop at 6.8 V and conducts all the way. Replace CR1."

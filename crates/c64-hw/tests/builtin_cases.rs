@@ -5,44 +5,56 @@ use c64_hw::{CaseOutcome, Symptoms, builtin};
 fn every_builtin_case_is_broken_and_fixable() {
     let cases = builtin::cases();
     assert!(!cases.is_empty());
-    for case in cases {
-        let mut sim = case
-            .start()
-            .unwrap_or_else(|| panic!("{}: unknown board", case.id));
-        for f in &case.faults {
-            assert!(
-                sim.board().component(f.component()).is_some(),
-                "{}: fault on unknown component {}",
-                case.id,
-                f.component()
-            );
+    // Every case boots two machines several times: share them out.
+    let workers = std::thread::available_parallelism().map_or(1, |n| n.get());
+    std::thread::scope(|s| {
+        for part in cases.chunks(cases.len().div_ceil(workers)) {
+            s.spawn(|| part.iter().for_each(broken_and_fixable));
         }
-        sim.set_power(true);
-        assert_ne!(
-            sim.symptoms(),
-            Symptoms::HEALTHY,
-            "{}: case must start broken",
-            case.id
-        );
-        assert_ne!(evaluate(&sim), CaseOutcome::Fixed);
+    });
+}
 
-        sim.set_power(false);
-        for f in case.faults.clone() {
-            match f {
-                // Copper on the board: a wire bridge, not a new part.
-                c64_hw::fault::Fault::OpenTrace { component, pin } => {
-                    sim.bridge(&component, pin).unwrap();
-                }
-                f => sim.replace(f.component()).unwrap(),
-            }
-        }
-        assert_eq!(
-            evaluate(&sim),
-            CaseOutcome::Fixed,
-            "{}: replacing faulty parts must fix it",
-            case.id
+fn broken_and_fixable(case: &c64_hw::Case) {
+    let mut sim = case
+        .start()
+        .unwrap_or_else(|| panic!("{}: unknown board", case.id));
+    for f in &case.faults {
+        assert!(
+            sim.board().component(f.component()).is_some(),
+            "{}: fault on unknown component {}",
+            case.id,
+            f.component()
         );
     }
+    sim.set_power(true);
+    assert_ne!(
+        sim.symptoms(),
+        Symptoms::HEALTHY,
+        "{}: case must start broken",
+        case.id
+    );
+    assert_ne!(evaluate(&sim), CaseOutcome::Fixed);
+
+    sim.set_power(false);
+    for f in case.faults.clone() {
+        match f {
+            // Copper on the board: a wire bridge, not a new part.
+            c64_hw::fault::Fault::OpenTrace { component, pin } => {
+                assert_eq!(sim.bridge(&component, pin), Ok(true), "{}", case.id);
+            }
+            // Fresh solder is enough, also on a connector.
+            c64_hw::fault::Fault::ColdJoint { component, pin } if component.starts_with("CN") => {
+                assert_eq!(sim.reflow(&component, pin), Ok(true), "{}", case.id);
+            }
+            f => sim.replace(f.component()).unwrap(),
+        }
+    }
+    assert_eq!(
+        evaluate(&sim),
+        CaseOutcome::Fixed,
+        "{}: replacing faulty parts must fix it",
+        case.id
+    );
 }
 
 #[test]

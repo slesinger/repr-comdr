@@ -1,0 +1,29 @@
+id = "050_no_tape_motor"
+board = "250469"
+title = "PRESS PLAY ON TAPE"
+customer = "I press PLAY and the cassette doesn't turn. My friend's datasette doesn't turn on it either. Mine works fine at his place."
+difficulty = 2
+# The motor driver transistor of the cassette port is open.
+faults = [ { kind = "open", component = "Q1" } ]
+background = """
+The motor of the datasette is fed by the power transistor Q1 from the
+unregulated 9 V. Q1 works hard and sits right behind the cassette port, where
+a crooked plug shorts its output easily. Here it is open. At READY the motor
+line is at 0 V on a healthy board too, so a voltage tells nothing: switch the
+power off and use the diode test from the base to the emitter. A forum thread
+about a 250469 with a dead motor also begins with a new Q1.
+"""
+sources = [
+  "https://www.eevblog.com/forum/repair/c-64-weirdness/msg2126287/ (250469, no motor supply; Q1, CR1 and R1 replaced)",
+  "https://www.zimmers.net/anonftp/pub/cbm/schematics/computers/c64/250469-rev.B-right-corrected2.gif (Q1 2SD313 between 9V UNREG and CN3)",
+]
+
+# What Petr says when the player calls him, in the order of the repair (see hints.rs).
+[[hints]]
+to = "Q1"
+done = ["CR2", "Q1 pin 2", "C63 pin 1"]
+say = "Two datasettes can't both be bad. The motor is fed by transistor Q1 near the cassette port. Does Q1 get its supply on pin 2?"
+
+[[hints]]
+to = "Q1"
+say = "The supply is there. Switch off and use the diode test on Q1: from the base there should be two junctions and there are none. Replace Q1."
