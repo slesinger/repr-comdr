@@ -190,15 +190,35 @@ věří RAM. V UI je v panelu nástrojů (CARTRIDGES); port je jeden, cartridge 
 navzájem nahrazují. Pro skutečný C64: `cargo run -p c64-hw --bin diagcart --
 --sid sidtest.crt`. Další testovací programy jsou na disketě 1541-II.
 
-**Zvuk ze SID** (`src/sid.rs`, vlastní kód pod MIT podle popisu registrů, nic
-z reSID): tři hlasy s 24bitovým akumulátorem, čtyři průběhy (kombinace = AND),
-test bit, šum z 23bitového LFSR, ADSR s časy z datasheetu (lineárně) a hlasitost.
-Chybí filtr, ring modulace, synchronizace a rozdíly 6581/8580. `Machine`
-zapisuje zápisy do SID s časem v cyklech a na konci snímku z nich vyrenderuje
-44,1 kHz (`take_audio`, drží max. 0,5 s). `Simulation::take_audio` pustí zvuk
-na A/V konektor jen při `Audio::Ok` (pojistka, napájení 9 V, buffer Q3), jinak
-ticho. Godot ho přehrává přes `AudioStreamGenerator`. Zda je slyšet, dál
-rozhoduje funkční model, syntéza jen dodá, co zní.
+**Zvuk ze SID** (`src/sid.rs` a `src/sid/`, vlastní kód pod MIT podle popisu
+registrů, datasheetu a popisů změřených čipů, nic z reSID) počítá čip 8580 po
+jednotlivých cyklech phi2:
+
+- `wave.rs`: 24bitový akumulátor, čtyři průběhy, kruhová modulace, hard sync
+  (na náběžné hraně nejvyššího bitu zdroje), 23bitový šumový registr. Šum
+  zvolený spolu s jiným průběhem registr postupně vynuluje a oživí ho až test
+  bit. Bez zvoleného průběhu drží převodník asi sekundu poslední hodnotu.
+- `envelope.rs`: skutečné čítače ADSR (15bitový čítač rychlosti, dělič pro
+  exponenciální dobíhání, 8bitová obálka) včetně „ADSR bugu“: přechod na
+  kratší periodu může obálku zdržet až o 33 ms.
+- `filter.rs`: filtr se dvěma integrátory podle C70/C71 (viz níže).
+- `output.rs`: cesta na desce podle schématu Rev B (R9 10 k + C74 1000 pF =
+  dolní propust 15,9 kHz, C77 10 µF odřízne stejnosměrnou složku) a převod
+  z 1 MHz na 44,1 kHz přes sinc filtr, takže vysoké tóny nefalšují.
+
+Registry jen pro zápis vracejí při čtení asi půl sekundy poslední bajt ze
+sběrnice čipu. Samply přes `$D418` jsou na 8580 slyšet jen slabě, jako ve
+skutečnosti. Odhady, ne měření: tvar kombinovaných průběhů (model bitů, které
+se navzájem stahují k nule), křivka rezonance, doby vybíjení a zbytkový
+stejnosměrný posun. Chybí 6581, zkreslení filtru a EXT IN; C74, C76 a C77
+nejsou zatím díly na desce, takže se nedají pokazit.
+
+`C64Bus` dotaktuje čip při každém zápisu a čtení SID a na konci snímku
+(`take_audio`, drží max. 0,5 s). Tichý čip přeskakuje dopředu, hrající stojí
+asi 3 % jednoho jádra. `Simulation::take_audio` pustí zvuk na A/V konektor,
+jen když projde deskou (pojistka, napájení 9 V, buffer Q3), jinak ticho. Godot
+ho přehrává přes `AudioStreamGenerator`. Zda je slyšet, dál rozhoduje funkční
+model, syntéza jen dodá, co zní.
 
 ROM se sestaví vlastním assemblerem (`src/asm.rs`) při startu hry, takže repo
 nepotřebuje cizí nástroje. Pro skutečný C64 (např. C64 Ultimate):
