@@ -1,0 +1,87 @@
+# Web version for hondani.com/repr-cmdr (docs/hosting.md). Run by hand from the
+# Actions tab, or by a tag v*. The built game replaces the content of the branch
+# web-dist; the website (repository slesinger/doom, hosted on Vercel) downloads
+# that branch whenever it is deployed.
+name: Web
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+
+concurrency: web-dist
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  GODOT_VERSION: "4.8-stable"   # keep in sync with scripts/package.sh
+  EMSDK_VERSION: "3.1.74"       # keep in sync with package.yml
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Emscripten
+        run: |
+          git clone --depth 1 https://github.com/emscripten-core/emsdk.git "$RUNNER_TEMP/emsdk"
+          cd "$RUNNER_TEMP/emsdk"
+          ./emsdk install "$EMSDK_VERSION"
+          ./emsdk activate "$EMSDK_VERSION"
+          echo "EMSDK=$PWD" >> "$GITHUB_ENV"
+          echo "EM_CONFIG=$PWD/.emscripten" >> "$GITHUB_ENV"
+          echo "$PWD" >> "$GITHUB_PATH"
+          echo "$PWD/upstream/emscripten" >> "$GITHUB_PATH"
+      - name: Cache Godot and export templates
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.local/opt/godot
+            ~/.local/bin/godot
+            ~/.local/share/godot/export_templates
+          key: godot-${{ env.GODOT_VERSION }}-${{ runner.os }}
+      - run: scripts/package.sh web --install-godot
+      - uses: actions/upload-artifact@v4
+        with:
+          name: web
+          path: build/dist/*-web.zip
+          if-no-files-found: error
+
+  publish:
+    # Only main and tags: a run on another branch just tries the build.
+    if: github.ref == 'refs/heads/main' || github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      DEPLOY_HOOK: ${{ secrets.VERCEL_DEPLOY_HOOK }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: web
+      - name: Replace the branch web-dist
+        # One commit without history, so old builds do not pile up in the repository.
+        run: |
+          unzip -q ./*-web.zip -d unpacked
+          cd unpacked/*-web
+          test -s index.html && test -s index.wasm && test -s index.pck
+          git init -q -b web-dist
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -q -m "Web build of ${GITHUB_REF_NAME} (${GITHUB_SHA})"
+          gh auth setup-git
+          git push --force "https://github.com/${GITHUB_REPOSITORY}.git" web-dist
+      - name: Redeploy the website
+        run: |
+          if [ -z "$DEPLOY_HOOK" ]; then
+            echo "::notice::no VERCEL_DEPLOY_HOOK secret: redeploy the website by hand in Vercel"
+          else
+            curl -fsS --retry 3 -X POST "$DEPLOY_HOOK"
+          fi

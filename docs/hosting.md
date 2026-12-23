@@ -3,6 +3,27 @@
 Webová verze je složka statických souborů. Na serveru nepotřebuje PHP, Node ani
 databázi, stačí běžný webhosting. Hra pak běží na `https://hondani.com/repr-cmdr/`.
 
+## Jak je to na hondani.com (Vercel)
+
+Web `hondani.com` je složka `public/` v repozitáři
+[slesinger/doom](https://github.com/slesinger/doom). Vercel ho nasadí po každém
+pushi do jeho `master`. Hra v něm není uložená, stáhne se při nasazení:
+
+1. Workflow [„Web“](../.github/workflows/web.yml) v tomto repozitáři hru sestaví
+   a dá ji do větve `web-dist` (vždy jediný commit, bez historie). Spouští se
+   ručně (*Actions → Web → Run workflow*, větev `main`) nebo tagem `v*`.
+2. Vercel při nasazení webu spustí `tools/fetch-repr-comdr.sh` z repozitáře
+   `doom`. Ten větev `web-dist` stáhne do `public/repr-cmdr/`. Když se to
+   nepovede, nasazení skončí chybou a na webu zůstane předchozí verze.
+
+**Nová verze hry:** spusť workflow „Web“ a pak ve Vercelu *Deployments → poslední
+nasazení → Redeploy*. Druhý krok jde zautomatizovat: ve Vercelu *Settings → Git →
+Deploy Hooks* vytvoř hook pro větev `master` a jeho adresu ulož tady na GitHubu do
+*Settings → Secrets and variables → Actions* jako `VERCEL_DEPLOY_HOOK`.
+
+HTTPS, typ `.wasm` i `Cache-Control` nastavuje Vercel sám. Zbytek návodu je pro
+jiný hosting, platí z něj ale i kontrola v části 4 a poznámky o ROM.
+
 ## 1. Sestavit balíček
 
 ```
