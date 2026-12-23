@@ -41,6 +41,9 @@ static func scope(picture: Texture2D) -> Node3D:
 		_knob(root, Vector3(at.x, at.y, front), 0.0085, [Color(0.95, 0.72, 0.02), Color(0.05, 0.22, 0.85)][i])
 		_knob(root, Vector3(at.x, at.y, front + 0.004), 0.0055, KNOB)
 	_pick(root, "scope", s, s.y / 2.0 + 0.006)
+	for i in 2:
+		var at := input_at(i)
+		_pick(root, ["scope_yellow", "scope_blue"][i], Vector3(0.022, 0.022, 0.016), at.y, at.x, front + 0.008)
 	return root
 
 

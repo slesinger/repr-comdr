@@ -551,6 +551,35 @@ impl Simulation {
         out
     }
 
+    /// A joystick in control port 1 or 2 closes these switches to ground:
+    /// up, down, left, right, fire from bit 0.
+    pub fn set_joystick(&mut self, port: u8, bits: u8) {
+        let prefix = if port == 1 { "CIA1_PB" } else { "CIA1_PA" };
+        let mut works = 0;
+        for c in self.board.components_of(ComponentKind::Connector) {
+            let good = |p: &crate::board::PinDef| !self.has_cold_joint(&c.designator, p.number);
+            let is_port = c
+                .pin_named("BUTTON")
+                .is_some_and(|p| p.net.starts_with(prefix));
+            if is_port && c.pin_named("GND").is_some_and(good) {
+                for (i, name) in ["JOY0", "JOY1", "JOY2", "JOY3", "BUTTON"]
+                    .iter()
+                    .enumerate()
+                {
+                    if c.pin_named(name).is_some_and(good) {
+                        works |= 1 << i;
+                    }
+                }
+            }
+        }
+        if bits != 0 {
+            self.before_typing(); // port 1 types like the keyboard
+        }
+        if let Some(m) = &mut self.machine {
+            m.set_joystick(port, bits & works);
+        }
+    }
+
     /// Hold or let go of the RESTORE key.
     pub fn set_restore(&mut self, down: bool) {
         self.before_typing();
@@ -3856,6 +3885,42 @@ mod tests {
         let (s, idle) = play(open("Q2"));
         assert!(idle == 0.0 && s.deck().unwrap().turning());
         assert_eq!(s.tape_motor(), TapeMotor::AlwaysOn);
+    }
+
+    #[test]
+    fn a_joystick_pulls_its_port_lines() {
+        let up = |faults: Vec<Fault>, port: u8, pin: (&str, u8)| {
+            let mut s = sim(faults);
+            s.set_power(true);
+            s.settle();
+            s.set_joystick(port, 0b10001); // up and fire
+            s.run(2_100_000);
+            let held = s.probe_logic(pin.0, pin.1).unwrap();
+            s.set_joystick(port, 0);
+            s.run(2_100_000);
+            (held, s.probe_logic(pin.0, pin.1).unwrap())
+        };
+        // Port 1: nobody else pulls the rows of the keyboard.
+        assert_eq!(
+            up(vec![], 1, ("CN9", 6)),
+            (LogicLevel::Low, LogicLevel::High)
+        );
+        assert_eq!(
+            up(vec![], 1, ("CN9", 1)),
+            (LogicLevel::Low, LogicLevel::High)
+        );
+        assert_eq!(up(vec![], 1, ("CN9", 2)).0, LogicLevel::High);
+        // Port 2 shares its lines with the keyboard scan.
+        assert_eq!(
+            up(vec![], 2, ("CN8", 6)),
+            (LogicLevel::Low, LogicLevel::Pulsing)
+        );
+        // Without ground at the plug the switches do nothing.
+        let lost = vec![Fault::ColdJoint {
+            component: "CN9".into(),
+            pin: 8,
+        }];
+        assert_eq!(up(lost, 1, ("CN9", 6)).0, LogicLevel::High);
     }
 
     #[test]

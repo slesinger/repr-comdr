@@ -91,6 +91,8 @@ const RomSettings = preload("res://scripts/rom_settings.gd")
 const Cartridges = preload("res://scripts/cartridges.gd")
 const CartridgeDialog = preload("res://scripts/cartridge_dialog.gd")
 const Floppy = preload("res://scripts/floppy.gd")
+const Phone = preload("res://scripts/phone.gd")
+const Joystick = preload("res://scripts/joystick.gd")
 const Datasette = preload("res://scripts/datasette.gd")
 const Keyboard = preload("res://scripts/keyboard.gd")
 const C64Case = preload("res://scripts/c64c_case.gd")
@@ -589,6 +591,7 @@ func _on_flip(on: bool) -> void:
 	_place_leads()
 	_place_drive_cable()
 	_place_deck_cable()
+	_place_joystick_cable()
 	_place_keyboard_cable()
 	_place_power_cable()
 
@@ -778,16 +781,6 @@ func _build_ui() -> void:
 		+ "3 stars within 60 % of the budget, 2 within budget, 1 over budget.\n"
 		+ "Reading documentation is free.")
 	ui.effort.mouse_filter = Control.MOUSE_FILTER_STOP
-	ui.petr = Button.new()
-	ui.petr.text = "Call Petr  ·%d" % costs.get("hint", 0)
-	ui.petr.tooltip_text = ("Stuck? Petr is a clever guy and tells you the next step.\n"
-		+ "His time is precious: it costs as much as replacing four chips.\n"
-		+ "Repeating what he already said is free.")
-	ui.petr.pressed.connect(_on_petr)
-	job.add_child(ui.petr)
-	ui.petr_says = _wrap(_label(job, ""))
-	ui.petr_says.add_theme_color_override("font_color", Color("8fc8f0"))
-	ui.petr_says.visible = false
 
 	# 2. Machine
 	var machine := _section(v, "MACHINE")
@@ -844,14 +837,8 @@ func _build_ui() -> void:
 	ui.history = _wrap(_label(meas, ""))
 	ui.history.add_theme_color_override("font_color", Color(0.6, 0.6, 0.6))
 
-	# 5. Work log and hand-back
+	# 5. Work log
 	var work := _section(v, "WORK LOG")
-	var done := Button.new()
-	done.text = "Return to customer"
-	done.tooltip_text = ("If the machine is not fixed, the customer brings it back: "
-		+ "%d points." % costs.get("return_unfixed", 0))
-	done.pressed.connect(_on_evaluate)
-	work.add_child(done)
 	ui.log = _wrap(_label(work, ""))
 	ui.log.add_theme_color_override("font_color", ACCENT)
 	ui.worklog = _wrap(_label(work, ""))
@@ -875,6 +862,7 @@ func _build_ui() -> void:
 			_tool_state(name).toggled.connect(func(_on: bool) -> void: _show_tools())
 	_build_scope_panel(layer)
 	_build_meter_panel(layer)
+	_build_phone_panel(layer)
 	ui.menu = RadialMenu.new()
 	ui.menu.choosing.connect(_menu_start)
 	ui.menu.chosen.connect(_menu_done)
@@ -1462,6 +1450,7 @@ func _load_case(id: String, hidden := false) -> void:
 		push_error("unknown case " + id)
 		return
 	dirt_seed = randi()
+	customer_name = Phone.NAMES.pick_random()
 	_show_job(hidden)
 
 
@@ -1484,7 +1473,8 @@ func _show_job(hidden: bool) -> void:
 	readings.clear()
 	ui.history.text = ""
 	ui.log.text = ""
-	ui.petr_says.visible = false
+	ui.petr_says.text = ""
+	_show_phone(false)
 	selected = ""
 	_show_in_hand("")
 	_fill_links(ui.board_docs, bench.board_docs(), 1)
@@ -1493,6 +1483,7 @@ func _show_job(hidden: bool) -> void:
 	_show_drive()
 	_place_deck_cable()
 	_show_deck(0.0)
+	_plug_joystick("")
 	_select("")
 	_refresh()
 
@@ -1988,7 +1979,8 @@ func _save_progress() -> void:
 		"clean_top": masks[0],
 		"clean_bottom": masks[1],
 		"readings": PackedStringArray(readings),
-		"petr": ui.petr_says.text if ui.petr_says.visible else "",
+		"petr": ui.petr_says.text,
+		"caller": customer_name,
 	}
 	if not progress.save():
 		push_warning("cannot save the progress to " + save_path)
@@ -2008,7 +2000,8 @@ func _restore_job() -> bool:
 	readings.assign(progress.get_job("readings", PackedStringArray()))
 	ui.history.text = "\n".join(readings)
 	ui.petr_says.text = progress.get_job("petr", "")
-	ui.petr_says.visible = ui.petr_says.text != ""
+	customer_name = progress.get_job("caller", customer_name)
+	_phone_page("")
 	if not bench.effort_log().is_empty():
 		ui.log.text = "The job is as you left it. The machine is switched off."
 	return true
@@ -2031,14 +2024,167 @@ func _show_stars() -> void:
 	ui.solved.text = "Solved: %d of %d cases" % [solved, ui.case_select.item_count]
 
 
-## Call Petr (#80): the last advice stays under the button.
+# The flip phone (#150): its display and address book in a view over the
+# table. Petr knows the next step (#80), the customer comes for the machine.
+const PHONE_POS := Vector3(-0.43, 0.04, 0.205)
+const ANSWER_AFTER := 0.7  # s of ringing
+var customer_name := "Dana"  # rolled with every job
+var _phone_tween: Tween
+var _ringing: Tween
+
+
+func _build_phone_panel(layer: CanvasLayer) -> void:
+	var panel := PanelContainer.new()
+	var shell := StyleBoxFlat.new()
+	shell.bg_color = Phone.BODY
+	shell.border_color = Phone.TRIM
+	shell.set_border_width_all(2)
+	shell.set_corner_radius_all(22)
+	shell.set_content_margin_all(16)
+	panel.add_theme_stylebox_override("panel", shell)
+	panel.custom_minimum_size.x = 330
+	panel.visible = false
+	layer.add_child(panel)
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 12)
+	panel.add_child(box)
+	var lcd := PanelContainer.new()
+	var glass := StyleBoxFlat.new()
+	glass.bg_color = Phone.LCD
+	glass.set_corner_radius_all(6)
+	glass.set_content_margin_all(12)
+	lcd.add_theme_stylebox_override("panel", glass)
+	lcd.custom_minimum_size.y = 230
+	box.add_child(lcd)
+	var page := VBoxContainer.new()
+	page.add_theme_constant_override("separation", 8)
+	lcd.add_child(page)
+	ui.phone_title = _wrap(_label(page, "", 20))
+	ui.petr = _contact(page, _on_petr)
+	ui.petr.text = "Petr (expert)  −%d" % costs.get("hint", 0)
+	ui.petr.tooltip_text = ("Stuck? Petr is a clever guy and tells you the next step.\n"
+		+ "His time is precious: it costs as much as replacing four chips.\n"
+		+ "Repeating what he already said is free.")
+	ui.call_customer = _contact(page, _on_evaluate)
+	ui.call_customer.tooltip_text = ("The machine is ready to be picked up. If it is not fixed, "
+		+ "the customer brings it back: %d points." % costs.get("return_unfixed", 0))
+	ui.petr_says = _wrap(_label(page, ""))
+	ui.customer_says = _wrap(_label(page, ""))
+	for l: Label in [ui.phone_title, ui.petr_says, ui.customer_says]:
+		l.add_theme_color_override("font_color", Color(0.03, 0.05, 0.12))
+	var keys := HBoxContainer.new()
+	keys.alignment = BoxContainer.ALIGNMENT_CENTER
+	keys.add_theme_constant_override("separation", 24)
+	box.add_child(keys)
+	for key in [["Contacts", Color(0.1, 0.45, 0.18), func() -> void: _phone_page("")],
+			["Hang up", Color(0.6, 0.1, 0.08), func() -> void: _show_phone(false)]]:
+		var b := Button.new()
+		b.text = key[0]
+		b.custom_minimum_size.x = 110
+		var cap := StyleBoxFlat.new()
+		cap.bg_color = key[1]
+		cap.set_corner_radius_all(12)
+		cap.set_content_margin_all(6)
+		for state in ["normal", "hover", "pressed"]:
+			b.add_theme_stylebox_override(state, cap)
+		b.pressed.connect(key[2])
+		keys.add_child(b)
+	ui.phone_panel = panel
+
+
+func _contact(page: Control, call: Callable) -> Button:
+	var b := Button.new()
+	b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	var flat := StyleBoxFlat.new()
+	flat.bg_color = Phone.LCD.darkened(0.12)
+	flat.set_content_margin_all(6)
+	var lit := flat.duplicate()
+	lit.bg_color = Color(0.1, 0.2, 0.45)
+	b.add_theme_stylebox_override("normal", flat)
+	b.add_theme_stylebox_override("hover", lit)
+	b.add_theme_stylebox_override("pressed", lit)
+	b.add_theme_color_override("font_color", Color(0.03, 0.05, 0.12))
+	b.pressed.connect(call)
+	page.add_child(b)
+	return b
+
+
+## Flip the phone open with its address book, or fold it.
+func _show_phone(open: bool) -> void:
+	if open:
+		_phone_page("")
+		_open_beside(ui.phone_panel, ui.scope_panel)
+	elif not ui.phone_panel.visible:
+		return
+	ui.phone_panel.visible = open
+	if _phone_tween:
+		_phone_tween.kill()
+	_phone_tween = create_tween()
+	_phone_tween.tween_method(_fold_phone, 0.0 if open else 1.0, 1.0 if open else 0.0, 0.25)
+
+
+func _fold_phone(open: float) -> void:
+	Phone.show_state(instruments.phone, open, _phone_words())
+
+
+func _phone_words() -> String:
+	return ui.phone_title.text.replace(" ", "\n")
+
+
+## The display: the address book (""), or a call to `who`. After a moment of
+## ringing they answer.
+func _phone_page(who: String) -> void:
+	var book := who == ""
+	ui.phone_title.text = "Contacts" if book else "Calling %s" % who
+	ui.call_customer.text = "%s (customer)" % customer_name
+	ui.petr.visible = book
+	ui.call_customer.visible = book
+	ui.petr_says.visible = ui.petr_says.text != "" and (book or who == "Petr")
+	ui.customer_says.visible = not book and who != "Petr"
+	instruments.phone.get_node("Lid/Words").text = _phone_words()
+	if _ringing:
+		_ringing.kill()
+	for l: Label in [ui.petr_says, ui.customer_says]:
+		l.modulate.a = 1.0
+		if l.visible and not book:
+			l.modulate.a = 0.0
+			_ringing = create_tween()
+			_ringing.tween_interval(ANSWER_AFTER)
+			_ringing.tween_property(l, "modulate:a", 1.0, 0.2)
+
+
 func _on_petr() -> void:
 	ui.petr_says.text = "Petr: \"%s\"" % bench.call_petr()
-	ui.petr_says.visible = true
+	_phone_page("Petr")
 	_refresh()
 
 
+## What is still in pieces (#151), "" = the computer can go home. Dust and
+## dirt do not matter.
+func _in_pieces() -> String:
+	if bench.is_removed("KB1"):
+		return "The keyboard isn't even plugged in!"
+	if bench.has_harness():
+		return "Your test plugs are still in it!"
+	if bench.lid_off():
+		return "There's a metal lid lying next to it!"
+	if not case_closed:
+		return "It has no case on!"
+	return ""
+
+
+## Call the customer to come for the machine; the verdict is on the display.
 func _on_evaluate() -> void:
+	var pieces := _in_pieces()
+	if pieces != "":
+		ui.log.text = "Customer: \"%s I'll come when it is in one piece.\"" % pieces
+	else:
+		_hand_back()
+	ui.customer_says.text = ui.log.text
+	_phone_page(customer_name)
+
+
+func _hand_back() -> void:
 	var was_closed: bool = bench.effort().get("closed", false)
 	var result: String = bench.hand_back()
 	var e: Dictionary = bench.effort()
@@ -2258,6 +2404,9 @@ func _put_tools_away() -> bool:
 	if clean_tool != "":
 		ui.tool_buttons[Cleaning.TOOLS[clean_tool].name].button_pressed = false
 		used = true
+	if ui.phone_panel.visible:
+		_show_phone(false)
+		used = true
 	for panel: Control in [ui.scope_panel, ui.meter_panel]:
 		if panel.visible:
 			panel.visible = false
@@ -2270,6 +2419,9 @@ func _put_tools_away() -> bool:
 
 func _input(event: InputEvent) -> void:
 	if not (event is InputEventKey) or event.echo:
+		return
+	if ui.has("type_toggle") and _stick_key(event):
+		get_viewport().set_input_as_handled()
 		return
 	if event.pressed and event.keycode == KEY_F10 and ui.has("type_toggle"):
 		ui.type_toggle.button_pressed = not ui.type_toggle.button_pressed
@@ -2551,8 +2703,10 @@ func _item_node(name: String) -> Node3D:
 func _item_of(hit: Dictionary) -> String:
 	var name: String = hit.get("instrument", "")
 	var d: String = hit.get("d", "")
-	if name in ["drive_cable", "datasette_cable"]:
+	if name in ["drive_cable", "datasette_cable", "joystick_cable"]:
 		return ""
+	if name.begins_with("scope_"):
+		name = "scope"
 	if hit.get("table", false):
 		return "part:" + d
 	if d != "" and component_data[d].get("off_board", false):
@@ -2639,6 +2793,8 @@ func _put_item(name: String, at: Vector3) -> void:
 			_place_deck_cable()
 		"scope":
 			_place_probes()
+		"joystick":
+			_place_joystick_cable()
 
 
 ## A drag starts at `pos`: take hold of the item there, if any.
@@ -2936,6 +3092,8 @@ func _part_menu(pos: Vector2, d: String) -> void:
 			_on_lid.bind(not open), live if live != "" or not board_flipped else "Turn the board over first."))
 	if d == "CN4":
 		items.append(_drive_item())
+	if d in JOYSTICK_PORTS:
+		items.append(_joystick_item(d))
 	if d == "CN3":
 		items.append(_deck_item())
 	if d == "CN6":
@@ -3153,7 +3311,7 @@ func _bench_point(pos: Vector2) -> Variant:
 
 
 func _over_panel(pos: Vector2) -> bool:
-	for key in ["panel", "hand_panel", "tools_panel", "screen_panel", "scope_panel"]:
+	for key in ["panel", "hand_panel", "tools_panel", "screen_panel", "scope_panel", "phone_panel"]:
 		if ui.has(key) and ui[key].visible and ui[key].get_global_rect().has_point(pos):
 			return true
 	return false
@@ -3367,6 +3525,17 @@ func _on_scope() -> void:
 	_capture_scope()
 
 
+## A click on an input of the scope (#149): its probe is the one to move.
+func _take_scope_probe(i: int) -> void:
+	scope_active = i
+	ui.scope_probe[i].button_pressed = true
+	_hold_lead("")
+	if not ui.scope_panel.visible:
+		_open_beside(ui.scope_panel, ui.meter_panel)
+	ui.scope_hint.text = "Click a pin to hook the %s probe on it." % CH_NAMES[i].to_lower()
+	_capture_scope()
+
+
 ## A click on a leg, pad or joint while the scope is open.
 func _scope_click(hit: Dictionary) -> void:
 	if hit.get("pin", -1) < 0:
@@ -3559,6 +3728,11 @@ const PEN_POS := Vector3(0.115, 0.042, 0.108)
 const INSTRUMENT_TIPS := {
 	"meter": "Multimeter: click to use it",
 	"scope": "Oscilloscope: click to use it",
+	"scope_yellow": "Yellow input: click to take its probe",
+	"scope_blue": "Blue input: click to take its probe",
+	"phone": "Phone: call Petr for advice or the customer to pick the machine up",
+	"joystick": "Joystick: click to plug it in",
+	"joystick_cable": "Plug of the joystick",
 	"logic": "Logic probe: click to pick it up",
 	"tv": "TV",
 	"screws": "Screws of the case",
@@ -3641,6 +3815,12 @@ func _build_instruments() -> void:
 		instruments[name] = Instruments.tool(name)
 		instruments[name].position = TOOL_SPOTS[name][0]
 		instruments[name].rotation.y = TOOL_SPOTS[name][1]
+	instruments.phone = Phone.build()
+	instruments.phone.position = PHONE_POS
+	instruments.phone.rotation.y = 0.2
+	instruments.joystick = Joystick.build()
+	instruments.joystick.position = JOYSTICK_POS
+	instruments.joystick.rotation.y = -0.15
 	for name in instruments:
 		add_child(instruments[name])
 		item_home[name] = instruments[name].position
@@ -3710,6 +3890,14 @@ func _use_instrument(name: String) -> void:
 	match name:
 		"scope":
 			_on_scope()
+		"scope_yellow":
+			_take_scope_probe(0)
+		"scope_blue":
+			_take_scope_probe(1)
+		"phone":
+			_show_phone(not ui.phone_panel.visible)
+		"joystick", "joystick_cable":
+			_show_menu(get_viewport().get_mouse_position(), "Joystick\n" + JOYSTICK_KEYS, _joystick_items())
 		"meter":
 			if not ui.meter_panel.visible:
 				_open_beside(ui.meter_panel, ui.scope_panel)
@@ -3787,6 +3975,85 @@ func _place_drive_cable() -> void:
 	if bench.drive_state().connected and component_nodes.has("CN4"):
 		port = component_nodes.CN4.global_transform
 	Floppy.lay_cable(floppy, port)
+
+
+# The joystick (#152) goes into control port 1 or 2. The arrow keys move it
+# while nobody types, the numeric keypad always.
+const JOYSTICK_POS := Vector3(0.36, 0.04, 0.245)
+const JOYSTICK_PORTS := {"CN9": 1, "CN8": 2}
+const JOYSTICK_KEYS := "arrows and right Ctrl, or the numeric keypad and 0"
+const STICK_KEYS := {KEY_UP: Joystick.UP, KEY_DOWN: Joystick.DOWN, KEY_LEFT: Joystick.LEFT, KEY_RIGHT: Joystick.RIGHT}
+const PAD_KEYS := {KEY_KP_8: Joystick.UP, KEY_KP_2: Joystick.DOWN, KEY_KP_4: Joystick.LEFT, KEY_KP_6: Joystick.RIGHT,
+	KEY_KP_7: Joystick.UP | Joystick.LEFT, KEY_KP_9: Joystick.UP | Joystick.RIGHT,
+	KEY_KP_1: Joystick.DOWN | Joystick.LEFT, KEY_KP_3: Joystick.DOWN | Joystick.RIGHT,
+	KEY_KP_0: Joystick.FIRE, KEY_KP_5: Joystick.FIRE}
+var joystick_in := ""  # the connector it is plugged into
+var _stick_held := {}  # PC key -> its bits
+
+
+func _plug_joystick(d: String) -> void:
+	_stick_held.clear()
+	_move_stick()
+	joystick_in = d
+	_place_joystick_cable()
+
+
+func _on_joystick(d: String) -> void:
+	_plug_joystick(d)
+	if d == "":
+		ui.log.text = "The joystick is unplugged."
+	else:
+		ui.log.text = "The joystick is in port %d. Move it with the %s." % [JOYSTICK_PORTS[d], JOYSTICK_KEYS]
+
+
+func _joystick_item(d: String) -> Dictionary:
+	var n: int = JOYSTICK_PORTS[d]
+	if joystick_in == d:
+		return RadialMenu.item("Unplug the joystick", -1, "Out of control port %d." % n, _on_joystick.bind(""))
+	return RadialMenu.item("Joystick into port %d" % n, -1, "Moves with the %s." % JOYSTICK_KEYS, _on_joystick.bind(d))
+
+
+func _joystick_items() -> Array[Dictionary]:
+	return [_joystick_item("CN9"), _joystick_item("CN8")]
+
+
+## A PC key that moves the joystick. False if the key is not for it.
+func _stick_key(event: InputEventKey) -> bool:
+	var code: int = event.physical_keycode if event.physical_keycode != 0 else event.keycode
+	if not event.pressed:
+		if not _stick_held.erase(code):
+			return false
+		_move_stick()
+		return true
+	if joystick_in == "" or ui.cart_dialog.visible or ui.settings.visible:
+		return false
+	var bits: int = PAD_KEYS.get(code, 0)
+	if bits == 0 and not _typing():
+		bits = STICK_KEYS.get(code, 0)
+		if code == KEY_CTRL and event.location == KEY_LOCATION_RIGHT:
+			bits = Joystick.FIRE
+	if bits == 0:
+		return false
+	_stick_held[code] = bits
+	_move_stick()
+	return true
+
+
+func _move_stick() -> void:
+	var bits := 0
+	for b: int in _stick_held.values():
+		bits |= b
+	if joystick_in != "":
+		bench.joystick(JOYSTICK_PORTS[joystick_in], bits)
+	Joystick.show_state(instruments.joystick, bits)
+
+
+func _place_joystick_cable() -> void:
+	var port: Variant = null
+	if component_nodes.has(joystick_in):
+		port = component_nodes[joystick_in].global_transform.orthonormalized()
+		port.origin += port.basis * Vector3(component_data[joystick_in].size_mm.x / 2.0 + 0.6, 0, 0) * MM
+	Joystick.lay_cable(instruments.joystick, port)
 
 
 # The 1530 (#139) stands behind the disk drive. PLAY and the computer turn the

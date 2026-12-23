@@ -602,6 +602,8 @@ pub struct C64Bus {
     keys: [u8; 8],
     /// RESTORE is held: it pulls /NMI, it is not in the matrix.
     restore: bool,
+    /// Lines of CIA 1 the joysticks pull low (PA low byte, PB high byte).
+    joysticks: u16,
     vic: Vic,
     sid: [u8; 32],
     /// The SID's sound generator, clocked along with the bus.
@@ -647,6 +649,7 @@ impl C64Bus {
             };
         }
         if n == 0 {
+            lines &= !self.joysticks;
             // A pressed key connects column line PA c to row line PB r:
             // a column driven low pulls the row low (and vice versa).
             for (c, &rows) in self.keys.iter().enumerate() {
@@ -735,6 +738,7 @@ impl C64Bus {
             color: [0; 1024],
             keys: [0; 8],
             restore: false,
+            joysticks: 0,
             vic: Vic::new(),
             sid: [0; 32],
             sound,
@@ -1539,6 +1543,15 @@ impl Machine {
     /// The program wants the datasette's motor on.
     pub fn calls_tape_motor(&self) -> bool {
         self.cpu.memory.calls_tape_motor()
+    }
+
+    /// Joystick switches closed in control port 1 (CIA 1 port B) or 2 (port
+    /// A), up to fire from bit 0.
+    pub fn set_joystick(&mut self, port: u8, bits: u8) {
+        let bus = &mut self.cpu.memory;
+        let shift = if port == 1 { 8 } else { 0 };
+        bus.joysticks = (bus.joysticks & !(0x1F << shift)) | (u16::from(bits & 0x1F) << shift);
+        bus.trace.dirty = true;
     }
 
     /// Hold or let go of RESTORE.

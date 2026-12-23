@@ -861,6 +861,15 @@ impl RepairBench {
         }
     }
 
+    /// A joystick in control port 1 or 2: `bits` = up 1, down 2, left 4,
+    /// right 8, fire 16; 0 lets go of everything.
+    #[func]
+    fn joystick(&mut self, port: i64, bits: i64) {
+        if let Some(s) = self.sim.as_mut() {
+            s.set_joystick(if port == 1 { 1 } else { 2 }, bits as u8 & 0x1F);
+        }
+    }
+
     /// Hold or let go of the RESTORE key (not in the keyboard matrix).
     #[func]
     fn restore_key(&mut self, down: bool) {

@@ -324,6 +324,17 @@ servisního schématu 251696, stejné stupně mají i modulátory MD6; rozmíst�
 dílů v plechovce je vymyšlené a RF část se nesimuluje. Kvůli předpětí Q1
 (R2 + R3) má +5 V proti GND 8,9 kΩ.
 
+**Telefon (#150, `phone.gd`):** véčko na stole nahrazuje tlačítka Call Petr a
+Return to customer. Kliknutím se otevře adresář: Petr (rada za 68 bodů) a
+zákazník s náhodným jménem (uloží se s rozdělanou prací), který si buď přijde,
+nebo reklamuje. Zákazník chce počítač vcelku (#151, `_in_pieces`): zapojená
+klávesnice, žádný harness, víko na modulátoru a case. Prach nevadí.
+
+**Joystick (#152, `joystick.gd`):** tvarem podle Competition Pro, rozměry jsou
+odhad a logo chybí. Patří do CN9 (port 1) nebo CN8 (port 2) a stahuje linky
+CIA 1 k zemi, takže port 1 jako na skutečném stroji píše do klávesnice. Ovládají
+ho šipky a pravý Ctrl, když se nepíše na C64, a numerická klávesnice vždy.
+
 **Kazetová mechanika 1530 (#139, `tape.rs`, `datasette.gd`):** stojí za
 disketovkou, konektor patří na CN3. Páska je řada pulzů: vlastní `.tap` (verze 0
 a 1) ze Settings, jinak kazeta s našimi programy, nahraná stejně, jak nahrává

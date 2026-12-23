@@ -438,7 +438,7 @@ func _initialize() -> void:
 			scene._on_replace()
 	if job.get("id", "") == "063_tape_wont_turn":
 		scene.bench.clean_contacts("CN3")
-	scene._on_evaluate()
+	_give_back(scene)
 	check(not scene.job_hidden and scene.ui.title.text == job.get("title", ""),
 		"fixed random job reveals the case: " + scene.ui.title.text)
 	check(scene.ui.log.text.contains(job.get("id", "?")), "log names the case: " + scene.ui.log.text)
@@ -504,7 +504,7 @@ func _initialize() -> void:
 			scene.ui.pin_select.select(i)
 	scene._on_reflow()
 	check(scene.ui.log.text.contains("resoldered"), "resolder: " + scene.ui.log.text)
-	scene._on_evaluate()
+	_give_back(scene)
 	check(scene.ui.log.text.contains("Case closed"),
 		"cold joint fixed by resoldering: " + scene.ui.log.text)
 
@@ -516,7 +516,7 @@ func _initialize() -> void:
 			scene.ui.pin_select.select(i)
 	scene._on_bridge()
 	check(scene.ui.log.text.contains("Wire bridge"), "bridge: " + scene.ui.log.text)
-	scene._on_evaluate()
+	_give_back(scene)
 	check(scene.ui.log.text.contains("Case closed"), "broken trace fixed by a wire: " + scene.ui.log.text)
 
 	# Hover highlight (#42): soft glow and a name tag, selection stays amber.
@@ -1179,6 +1179,7 @@ func _initialize() -> void:
 	check(not lamp.emission_enabled and green.emission_enabled, "self test over: red light off")
 	check(scene.bench.drive_state().status.begins_with("73"), scene.bench.drive_state().status)
 	_datasette_tests(scene)
+	await _bench_tests(scene)
 	scene._load_case("001_dead_pla")
 	check(not scene.bench.drive_state().connected and not green.emission_enabled, "a new job starts unplugged")
 	st.set_path("disk", save.call("test_disk.d64", fake_basic))
@@ -1701,7 +1702,7 @@ func _progress_tests(scene: Node) -> void:
 	next._on_harness(false)
 	next._select("U8")
 	next._on_install(true)
-	next._on_evaluate()
+	_give_back(next)
 	check(next.ui.log.text.begins_with("Case closed"), "a saved job can be finished: " + next.ui.log.text)
 	var stars: int = next.bench.effort().stars
 	next._save_progress()
@@ -1769,7 +1770,7 @@ func _modulator_tests(scene: Node) -> void:
 	scene._on_install(true)
 	scene._on_lid(false)
 	check(scene.selected == "M1" and not scene.bench.lid_off(), "closed again")
-	scene._on_evaluate()
+	_give_back(scene)
 	check(scene.ui.log.text.begins_with("Case closed"), "fixed: " + scene.ui.log.text)
 	scene._load_case("066_snow_with_music")
 	scene.ui.power.button_pressed = true
@@ -1781,6 +1782,77 @@ func _modulator_tests(scene: Node) -> void:
 
 
 ## #134: modern parts in the places of the old ones.
+## Put the computer together and call the customer.
+func _give_back(scene: Node) -> void:
+	scene._set_case(true, false)
+	scene._on_evaluate()
+	scene._set_case(false, false)
+
+
+## #149 to #152: the scope's inputs, the phone, the whole computer, the joystick.
+func _bench_tests(scene: Node) -> void:
+	scene._load_case("002_blown_fuse")
+	await physics_frame
+	await physics_frame
+	for i in 2:
+		var scope: Node3D = scene.instruments.scope
+		var at: Vector3 = scope.global_transform * scene.Instruments.input_at(i)
+		var hit: Dictionary = scene._hit_ray(at + scope.global_basis.z * 0.1, at - scope.global_basis.z * 0.1)
+		check(hit.get("instrument", "") == ["scope_yellow", "scope_blue"][i] and scene._item_of(hit) == "scope",
+			"input %d: %s" % [i, hit])
+		scene._use_instrument(hit.get("instrument", ""))
+		check(scene.ui.scope_panel.visible and scene.scope_active == i and scene.ui.scope_probe[i].button_pressed
+			and scene.ui.scope_hint.text.contains(["yellow", "blue"][i]), "takes its probe")
+	scene.ui.scope_panel.visible = false
+
+	scene._use_instrument("phone")
+	check(scene.ui.phone_panel.visible and scene.ui.petr.visible and scene.ui.petr.text.begins_with("Petr (expert)"),
+		"the address book: " + scene.ui.petr.text)
+	check(scene.customer_name in scene.Phone.NAMES
+		and scene.ui.call_customer.text == scene.customer_name + " (customer)", scene.ui.call_customer.text)
+	scene.ui.petr.pressed.emit()
+	check(scene.ui.phone_title.text == "Calling Petr" and scene.ui.petr_says.visible and not scene.ui.petr.visible,
+		"a call to Petr")
+	scene._phone_page("")
+	scene.ui.call_customer.pressed.emit()
+	check(scene.ui.phone_title.text == "Calling " + scene.customer_name
+		and scene.ui.customer_says.text.contains("no case on"), "not in pieces: " + scene.ui.customer_says.text)
+	var spent: int = scene.bench.effort().spent
+	scene._set_case(true, false)
+	scene.ui.call_customer.pressed.emit()
+	check(scene.ui.customer_says.visible and scene.ui.customer_says.text.contains("still wrong")
+		and scene.bench.effort().spent > spent, "still broken: " + scene.ui.customer_says.text)
+	scene._set_case(false, false)
+	scene._on_cable("KB1", false)
+	check(scene._in_pieces().contains("keyboard"), "the keyboard belongs to it")
+	check(scene._put_tools_away() and not scene.ui.phone_panel.visible, "Escape folds the phone")
+
+	scene._load_case("004_char_rom")
+	var stick: Node3D = scene.instruments.joystick
+	var key := func(code: int, down: bool) -> bool:
+		var e := InputEventKey.new()
+		e.keycode = code
+		e.physical_keycode = code
+		e.pressed = down
+		return scene._stick_key(e)
+	check(not key.call(KEY_UP, true), "not plugged in: the arrows are free")
+	for d: String in ["CN9", "CN8"]:
+		scene._on_joystick(d)
+		var plug: Vector3 = stick.get_node("Cable").get_child(0).global_position
+		check(plug.distance_to(scene.component_nodes[d].global_position) < 0.03, "plugged into " + d)
+	scene.ui.power.button_pressed = true
+	scene.bench.boot()
+	scene._on_joystick("CN9")
+	check(key.call(KEY_UP, true) and key.call(KEY_KP_0, true) and stick.get_node("Stick").rotation.x < 0.0, "up and fire")
+	for i in 110:
+		scene.bench.run_frame()
+	check(scene.bench.logic_level("CN9", 6) == "low" and scene.bench.logic_level("CN9", 2) == "high",
+		"on the port: %s %s" % [scene.bench.logic_level("CN9", 6), scene.bench.logic_level("CN9", 2)])
+	check(key.call(KEY_UP, false) and key.call(KEY_KP_0, false) and stick.get_node("Stick").rotation == Vector3.ZERO, "let go")
+	scene._load_case("001_dead_pla")
+	check(scene.joystick_in == "", "a new job starts without the joystick")
+
+
 ## The 1530 (#139): the plug, PLAY, the turning tape, the player's own .tap.
 func _datasette_tests(scene: Node) -> void:
 	var deck: Node3D = scene.datasette
