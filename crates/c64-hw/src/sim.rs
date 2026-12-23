@@ -14,8 +14,10 @@
 //! lockstep. Rails, clocks and sound still come from the functional model.
 //! See docs/architecture.md.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
+
+use serde::{Deserialize, Serialize};
 
 use crate::board::{Board, ComponentDef, ComponentKind, NetKind};
 use crate::d64::Disk;
@@ -245,6 +247,16 @@ pub struct Simulation {
     drive: Option<Drive>,
 }
 
+/// The lasting part of a [`Simulation`]: what a night on the bench keeps.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BenchState {
+    pub faults: Vec<Fault>,
+    pub removed: BTreeSet<String>,
+    pub socketed: BTreeSet<String>,
+    pub peak_temps: BTreeMap<String, f32>,
+    pub harness: bool,
+}
+
 /// How a part goes back into the board.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Install {
@@ -288,6 +300,38 @@ impl Simulation {
     pub fn with_sockets(mut self, designators: &[String]) -> Self {
         self.socketed.extend(designators.iter().cloned());
         self
+    }
+
+    /// What the technician has done to the machine so far, for a save file.
+    pub fn bench_state(&self) -> BenchState {
+        BenchState {
+            faults: self.faults.clone(),
+            removed: self.removed.clone(),
+            socketed: self.socketed.clone(),
+            peak_temps: self.peak_temps.clone().into_iter().collect(),
+            harness: self.harness,
+        }
+    }
+
+    /// The machine as `bench_state` found it: switched off and cooled down,
+    /// with empty ports. None if it does not fit this board.
+    pub fn with_bench_state(mut self, state: BenchState) -> Option<Self> {
+        let known = |d: &String| self.board.component(d).is_some();
+        let fits = state.removed.iter().all(known)
+            && state.socketed.iter().all(known)
+            && state.faults.iter().all(|f| {
+                self.board.component(f.component()).is_some()
+                    && !matches!(f, Fault::DeadKey { column, row, .. } if *column > 7 || *row > 7)
+            });
+        if !fits {
+            return None;
+        }
+        self.faults = state.faults;
+        self.removed = state.removed;
+        self.socketed = state.socketed;
+        self.peak_temps = state.peak_temps.into_iter().collect();
+        self.harness = state.harness;
+        Some(self)
     }
 
     pub fn board(&self) -> &Board {

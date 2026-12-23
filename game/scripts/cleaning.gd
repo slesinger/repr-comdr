@@ -83,6 +83,18 @@ func new_stain(at: Vector2, radius: float) -> void:
 		_dirty[side] = true
 
 
+## Take back the masks of a saved job, as PNG; one that does not fit is left out.
+func restore(pngs: Array[PackedByteArray]) -> void:
+	for side in 2:
+		var img := Image.new()
+		if pngs[side].is_empty() or img.load_png_from_buffer(pngs[side]) != OK \
+				or img.get_size() != masks[side].get_size():
+			continue
+		img.convert(Image.FORMAT_RGB8)
+		masks[side] = img
+		_dirty[side] = true
+
+
 ## Time passes on the bench: the alcohol dries.
 func dry(seconds: float) -> void:
 	if wet_left <= 0.0:

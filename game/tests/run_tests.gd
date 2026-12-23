@@ -180,6 +180,8 @@ func _initialize() -> void:
 	var scene: Node = load("res://scenes/main.tscn").instantiate()
 	scene.settings_path = "user://test_settings.cfg"  # not the player's own
 	DirAccess.remove_absolute(scene.settings_path)
+	scene.save_path = "user://test_progress.cfg"
+	DirAccess.remove_absolute(scene.save_path)
 	root.add_child(scene)
 	await process_frame
 	await process_frame
@@ -1248,6 +1250,7 @@ func _initialize() -> void:
 	check(not scene._put_tools_away(), "nothing left to put away")
 
 	await _workspace_tests(scene)
+	await _progress_tests(scene)
 
 	print("%d failure(s)" % failures)
 	quit(1 if failures > 0 else 0)
@@ -1651,3 +1654,67 @@ func _cartridge_tests(scene: Node, st: Node, rom: PackedByteArray) -> void:
 	st.clear_web_carts()
 	check(scene.Cartridges.list(scene.Cartridges.WEB_DIR).is_empty(), "and cleared")
 	DirAccess.remove_absolute(dir)
+
+
+## #135: the job on the bench and the stars outlive the game.
+func _progress_tests(scene: Node) -> void:
+	scene.progress.stars = {"002_blown_fuse": 2}
+	scene._load_case("001_dead_pla")
+	scene.job_hidden = true
+	scene.job_number = 7
+	scene._select("U8")
+	scene._on_remove()
+	scene._on_harness(true)
+	scene._on_petr()
+	scene.readings.push_front("U6 pin 40: 4.98 V DC")
+	scene.cleaning.masks[0].fill(Color(0.5, 0.25, 1.0))
+	check(scene._save_in > 0.0, "a change is saved soon")
+	scene._save_progress()
+	check(scene._save_in == 0.0, "and then there is nothing new to save")
+
+	var next: Node = load("res://scenes/main.tscn").instantiate()
+	next.settings_path = scene.settings_path
+	next.save_path = scene.save_path
+	root.add_child(next)
+	await process_frame
+	check(next.case_id == "001_dead_pla" and next.job_hidden and next.ui.title.text == "Repair job #7",
+		"the job is back and still a secret: " + next.ui.title.text)
+	check(next.ui.case_select.selected == -1, "the list does not give it away")
+	check(next.bench.is_removed("U8") and next.table_parts.has("U8") and not next.component_nodes["U8"].visible,
+		"the PLA still lies on the table")
+	check(next.bench.effort() == scene.bench.effort() and next.bench.effort_log() == scene.bench.effort_log(),
+		"the work log goes on: %s" % next.bench.effort())
+	check(next.bench.has_harness() and next.ui.harness.button_pressed, "the harness stayed in")
+	check(next.ui.petr_says.visible and next.ui.petr_says.text == scene.ui.petr_says.text, "what Petr said")
+	check(next.readings == scene.readings and next.ui.history.text != "", "the old readings")
+	check(next.dirt_seed == scene.dirt_seed and next.dirt == scene.dirt, "the same dirt")
+	check(next.cleaning.left_at(0, Vector2(20, 20)).is_equal_approx(scene.cleaning.left_at(0, Vector2(20, 20))),
+		"cleaned where it was: %s" % next.cleaning.left_at(0, Vector2(20, 20)))
+	check(not next.ui.power.button_pressed, "switched off")
+
+	# Finish it: the stars stay with the case.
+	next._on_harness(false)
+	next._select("U8")
+	next._on_install(true)
+	next._on_evaluate()
+	check(next.ui.log.text.begins_with("Case closed"), "a saved job can be finished: " + next.ui.log.text)
+	var stars: int = next.bench.effort().stars
+	next._save_progress()
+	next.queue_free()
+	await process_frame
+	scene.progress.load_from(scene.save_path)
+	scene._show_stars()
+	check(scene.progress.stars == {"001_dead_pla": stars, "002_blown_fuse": 2}, "stars: %s" % scene.progress.stars)
+	check(scene.ui.case_select.get_item_text(0).ends_with("★".repeat(stars))
+		and scene.ui.solved.text.begins_with("Solved: 2 of"), "shown in the list: " + scene.ui.solved.text)
+	scene.progress.earned("001_dead_pla", 1)
+	check(scene.progress.stars["001_dead_pla"] == stars, "a worse try does not take stars away")
+
+	# A damaged file: a fresh start, not a crash.
+	var f := FileAccess.open(scene.save_path, FileAccess.WRITE)
+	f.store_string("[job]\nbench=\"nonsense\"\nnumber=\"x\"\n")
+	f.close()
+	scene.progress.load_from(scene.save_path)
+	check(not scene._restore_job() and scene.progress.get_job("number", 0) == 0, "a damaged save is refused")
+	DirAccess.remove_absolute(scene.save_path)
+	scene._load_case("001_dead_pla")

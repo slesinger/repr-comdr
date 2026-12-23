@@ -9,6 +9,8 @@
 //! Looking up documentation is free on purpose: reading the datasheet is what
 //! a good technician does first.
 
+use serde::{Deserialize, Serialize};
+
 use crate::board::{ComponentDef, ComponentKind};
 use crate::case::{Case, CaseOutcome};
 
@@ -146,14 +148,14 @@ pub fn default_budget(case: &Case) -> u32 {
 }
 
 /// One charged action, for the work log.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Entry {
     pub action: String,
     pub cost: u32,
 }
 
 /// Running account of effort spent on one case.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Ledger {
     budget: u32,
     spent: u32,

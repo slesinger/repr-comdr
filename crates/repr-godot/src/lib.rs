@@ -9,6 +9,7 @@ use c64_hw::effort::{self, Ledger};
 use c64_hw::firmware::Firmware;
 use c64_hw::hints::{self, Advice};
 use c64_hw::machine::{CYCLES_PER_FRAME, Cartridge};
+use c64_hw::save;
 use c64_hw::{Audio, CaseOutcome, Install, LogicLevel, Screen, Simulation, TapeMotor, builtin};
 use godot::prelude::*;
 
@@ -144,6 +145,31 @@ impl RepairBench {
         self.effort = Some(Ledger::for_case(&case));
         self.hints_given.clear();
         self.case = Some(case);
+        true
+    }
+
+    /// The job as text for the save file (#135), "" = no job.
+    #[func]
+    fn save_job(&self) -> GString {
+        let (Some(case), Some(sim), Some(effort)) = (&self.case, &self.sim, &self.effort) else {
+            return GString::new();
+        };
+        GString::from(save::write(case, sim, effort, &self.hints_given).as_str())
+    }
+
+    /// Carry on with a job from `save_job`; the machine comes switched off.
+    /// False if the text cannot be used, then nothing changes.
+    #[func]
+    fn restore_job(&mut self, text: GString) -> bool {
+        let Some(mut job) = save::read(&text.to_string()) else {
+            return false;
+        };
+        job.sim.set_firmware(self.firmware.clone());
+        self.take_disk();
+        self.sim = Some(job.sim);
+        self.effort = Some(job.effort);
+        self.hints_given = job.hints_given;
+        self.case = Some(job.case);
         true
     }
 

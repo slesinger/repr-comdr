@@ -57,6 +57,9 @@ var job_number := 0
 # UI
 var ui := {}
 var settings_path := "user://settings.cfg"
+var save_path := "user://progress.cfg"
+const SaveGame = preload("res://scripts/save_game.gd")
+var progress := SaveGame.new()
 
 var _noise_t := 0.0
 var _emu_t := 0.0
@@ -115,10 +118,15 @@ func _ready() -> void:
 	_update_camera()
 	workspace.load_from(settings_path)
 	ui.settings.load_from(settings_path)
+	progress.load_from(save_path)
 	var ids: PackedStringArray = RepairBench.case_ids()
 	for id in ids:
 		ui.case_select.add_item(id)
-	if ids.size() > 0:
+		ui.case_select.set_item_metadata(-1, id)
+	_show_stars()
+	if _restore_job():
+		_clear_fixed_spots()
+	elif ids.size() > 0:
 		_load_case(ids[0])
 		_clear_fixed_spots()
 
@@ -628,8 +636,12 @@ func _build_ui() -> void:
 	new_row.add_child(ui.new_repair)
 	ui.case_select = OptionButton.new()
 	ui.case_select.tooltip_text = "Pick a known case (practice)."
-	ui.case_select.item_selected.connect(func(i): _load_case(ui.case_select.get_item_text(i)))
+	ui.case_select.item_selected.connect(func(i): _load_case(ui.case_select.get_item_metadata(i)))
 	job.add_child(ui.case_select)
+	ui.solved = _label(job, "")
+	ui.solved.tooltip_text = "Your progress and the job on the bench are saved as you work."
+	ui.solved.mouse_filter = Control.MOUSE_FILTER_STOP
+	ui.solved.add_theme_color_override("font_color", Color(0.6, 0.6, 0.6))
 	ui.title = _label(job, "", 20)
 	ui.customer = _wrap(_label(job, ""))
 	ui.customer.add_theme_color_override("font_color", Color(0.8, 0.8, 0.75))
@@ -1319,8 +1331,13 @@ func _load_case(id: String, hidden := false) -> void:
 	if not bench.load_case(id):
 		push_error("unknown case " + id)
 		return
-	case_id = id
 	dirt_seed = randi()
+	_show_job(hidden)
+
+
+## Set the bench up for the job that `bench` has just loaded.
+func _show_job(hidden: bool) -> void:
+	case_id = bench.case_info().get("id", "")
 	job_hidden = hidden
 	var info: Dictionary = bench.case_info()
 	if hidden:
@@ -1800,10 +1817,83 @@ func _reveal_job() -> void:
 	var info: Dictionary = bench.case_info()
 	ui.title.text = info.get("title", "")
 	ui.log.text += "\nIt was case %s: \"%s\"." % [info.get("id", ""), info.get("title", "")]
-	for i in ui.case_select.item_count:
-		if ui.case_select.get_item_text(i) == info.get("id", ""):
-			ui.case_select.select(i)
+	_pick_in_list(case_id)
 	job_hidden = false
+
+
+# ---------------------------------------------------------------- progress ----
+# #135: the job on the bench is written down a moment after every change, so
+# nobody has to think of saving. The machine comes back switched off.
+const SAVE_AFTER := 1.0  # s; a burst of changes is written once
+var _save_in := 0.0  # s until the next save, 0 = nothing new
+
+
+func _save_soon() -> void:
+	if _save_in <= 0.0:
+		_save_in = SAVE_AFTER
+
+
+func _notification(what: int) -> void:
+	# A browser or a phone may never let us close properly.
+	if what in [NOTIFICATION_WM_CLOSE_REQUEST, NOTIFICATION_APPLICATION_PAUSED,
+			NOTIFICATION_APPLICATION_FOCUS_OUT] and _save_in > 0.0:
+		_save_progress()
+
+
+func _save_progress() -> void:
+	_save_in = 0.0
+	var masks: Array[PackedByteArray] = []
+	for m in cleaning.masks:
+		masks.append(m.save_png_to_buffer())
+	progress.job = {
+		"bench": bench.save_job(),
+		"hidden": job_hidden,
+		"number": job_number,
+		"dirt_seed": dirt_seed,
+		"clean_top": masks[0],
+		"clean_bottom": masks[1],
+		"readings": PackedStringArray(readings),
+		"petr": ui.petr_says.text if ui.petr_says.visible else "",
+	}
+	if not progress.save():
+		push_warning("cannot save the progress to " + save_path)
+
+
+## Put the saved job back on the bench. False if there is none to carry on.
+func _restore_job() -> bool:
+	if not bench.restore_job(progress.get_job("bench", "")):
+		return false
+	job_number = progress.get_job("number", 0)
+	dirt_seed = progress.get_job("dirt_seed", 0)
+	_show_job(progress.get_job("hidden", false))
+	if not job_hidden:
+		_pick_in_list(case_id)
+	cleaning.restore([progress.get_job("clean_top", PackedByteArray()),
+		progress.get_job("clean_bottom", PackedByteArray())])
+	readings.assign(progress.get_job("readings", PackedStringArray()))
+	ui.history.text = "\n".join(readings)
+	ui.petr_says.text = progress.get_job("petr", "")
+	ui.petr_says.visible = ui.petr_says.text != ""
+	if not bench.effort_log().is_empty():
+		ui.log.text = "The job is as you left it. The machine is switched off."
+	return true
+
+
+func _pick_in_list(id: String) -> void:
+	for i in ui.case_select.item_count:
+		if ui.case_select.get_item_metadata(i) == id:
+			ui.case_select.select(i)
+
+
+## The list of cases with the stars earned.
+func _show_stars() -> void:
+	var solved := 0
+	for i in ui.case_select.item_count:
+		var id: String = ui.case_select.get_item_metadata(i)
+		var n: int = progress.stars.get(id, 0)
+		ui.case_select.set_item_text(i, id if n == 0 else "%s  %s" % [id, "★".repeat(n)])
+		solved += int(n > 0)
+	ui.solved.text = "Solved: %d of %d cases" % [solved, ui.case_select.item_count]
 
 
 ## Call Petr (#80): the last advice stays under the button.
@@ -1822,6 +1912,8 @@ func _on_evaluate() -> void:
 			var stars := "★".repeat(e.stars) + "☆".repeat(3 - e.stars)
 			ui.log.text = "Case closed! The customer is happy.\n%s   %d of %d effort points" % [
 				stars, e.spent, e.budget]
+			progress.earned(case_id, e.stars)
+			_show_stars()
 			if job_hidden:
 				_reveal_job()
 			if was_closed:
@@ -1902,6 +1994,7 @@ func _refresh_effort() -> void:
 	var e: Dictionary = bench.effort()
 	if e.is_empty():
 		return
+	_save_soon()
 	ui.effort_bar.max_value = e.budget
 	ui.effort_bar.value = mini(e.spent, e.budget)
 	var over: bool = e.remaining < 0
@@ -1985,6 +2078,10 @@ func _process(delta: float) -> void:
 				if seen != _screen_seen:
 					_screen_seen = seen
 					_refresh()  # booted: the keyboard and the drive answer now
+	if _save_in > 0.0:
+		_save_in -= delta
+		if _save_in <= 0.0:
+			_save_progress()
 	_sync_screen_panel()
 	if smell_map != null:
 		if smell_map.tick(delta):
@@ -4234,6 +4331,7 @@ func _clean_move(pos: Vector2) -> void:
 	var at := _board_mm(board_root.global_transform.affine_inverse() * p)
 	var worked := cleaning.stroke(clean_tool, 1 if board_flipped else 0, _wipe_at, at)
 	_wipe_at = at
+	_save_soon()
 	_clean_hint = "" if worked else "It is dry here: spray alcohol first."
 	_show_clean_state()
 

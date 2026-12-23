@@ -1,6 +1,6 @@
 //! Repair cases: a board, hidden faults and the customer's story.
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::fault::Fault;
 use crate::hints::Hint;
@@ -67,7 +67,8 @@ pub fn ids_for_difficulty(cases: &[Case], level: u8) -> Vec<String> {
         .unwrap_or_default()
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum CaseOutcome {
     /// Machine boots to READY with no faults left.
     Fixed,

@@ -14,6 +14,7 @@
 //! - [`case`]: a repair case = board + hidden faults + customer story.
 //! - [`effort`]: effort points the player spends, budget and rating.
 //! - [`hints`]: advice for a stuck player, following the work done so far.
+//! - [`save`]: an unfinished job as text, to carry on another day.
 //! - [`drive`], [`d64`]: a disk drive on the serial bus and its disks.
 //! - [`docs`]: links to datasheets and schematics for each part.
 
@@ -32,6 +33,7 @@ pub mod hints;
 pub mod machine;
 pub mod network;
 pub mod pla;
+pub mod save;
 pub mod sid;
 pub mod sim;
 mod vic;
