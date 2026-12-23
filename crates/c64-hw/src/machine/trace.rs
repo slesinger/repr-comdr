@@ -266,11 +266,14 @@ fn bit_after(net: &str, prefix: &str, max: u8) -> Option<u8> {
 impl C64Bus {
     /// Look at the slow lines after an instruction.
     pub(super) fn sample_lines(&mut self, now: u64) {
-        if !self.trace.dirty && self.drive.is_none() && !self.trace.changes.is_empty() {
+        // A freezer moves /GAME and /EXROM on its own.
+        let l = self.lines();
+        let same = |bit: u8, high: bool| (self.trace.lines >> bit) & 1 == u64::from(high);
+        let cart = same(GAME, l.game) && same(EXROM, l.exrom);
+        if !self.trace.dirty && cart && self.drive.is_none() && !self.trace.changes.is_empty() {
             return;
         }
         self.trace.dirty = false;
-        let l = self.lines();
         let port = self.port_data | !self.port_ddr;
         let mut w = u64::from(self.cia_ports(0)) | (u64::from(self.cia_ports(1)) << 16);
         w |= self.trace.lines & ((1 << IRQ) | (1 << NMI));

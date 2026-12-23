@@ -118,15 +118,38 @@ cokoli). Vyhodnocení opravy běží vždy s naším firmwarem. Klávesy
 PC převádí `c64_keys.gd` podle napsaného znaku.
 
 **Cartridge hráče (#119, #120).** Menu konektoru CN6 (nebo tlačítko „Own cart“)
-nabídne soubory `.crt` ze složky `cartridges` vedle hry (na Macu vedle `.app`,
+otevře dialog (`game/scripts/cartridge_dialog.gd`): seznam jako při otevírání
+souboru, s podsložkami, hledáním, druhem cartridge a našimi dvěma testovacími.
+Bere soubory `.crt` ze složky `cartridges` vedle hry (na Macu vedle `.app`,
 ze zdrojáků `game/cartridges`, na webu soubory přidané v Settings a uložené v
 prohlížeči); v Settings jde vybrat jiná složka (`game/scripts/cartridges.gd`).
 Přepínání bank je v `cartridge.rs`: `Mapper` = druh desky, `CartPort` = živý
 stav registrů, linek /GAME a /EXROM. Umí CRT typ 0, 5 Ocean, 7 Fun Play,
 8 Super Games, 15 C64 Game System, 17 Dinamic, 19 Magic Desk a 32 EasyFlash
 (bez zápisu do flash). Registry podle CRT.TXT Petera Scheperse a EasyFlash
-Programmer's Guide. Freezery (Action Replay, Final Cartridge III, Retro Replay)
-zatím ne. Hry z cartridge narazí na to, že VIC-II neumí sprity ani bitmapu.
+Programmer's Guide. Hry z cartridge narazí na to, že VIC-II neumí sprity ani bitmapu.
+
+**Freezery.** CRT typ 1 Action Replay (4.x až 6), 9 Nordic Power / Atomic Power
+a 36 Retro Replay. Není to jeden a tentýž klon: mají společný registr $DE00
+(GAME, EXROM, vypnutí, banka, RAM, konec zmrazení), ale liší se:
+
+| | ROM | RAM | navíc |
+|---|---|---|---|
+| Action Replay | 32 KB | 8 KB | |
+| Nordic Power | 32 KB | 8 KB | hodnota $22: ROM na $8000 a RAM na $A000 |
+| Retro Replay | 64 KB (128 KB flash) | 32 KB | $DE01, čtení registrů, zrcadlo na $DE02 místo $DF00 |
+
+Tlačítko Freeze stáhne /IRQ a /NMI. Logika cartridge pak čeká na tři zápisy
+CPU za sebou (uložení PC a stavu na zásobník), přepne na Ultimax s bankou 0 a
+vektor přerušení už dodá její ROM. Reset stáhne /RESET: CPU, CIA, SID, mechanika
+a logika cartridge začnou znovu, RAM a VIC-II zůstanou, jak byly. Obě tlačítka
+jsou v menu konektoru CN6 a panelu obrazovky. Zdroje: ar.c64.org/wiki, stránky
+„Inside Replay“, „Inside Replay Essentials“, „Action Replay“ a „Nordic Power“.
+Prameny neříkají, kam jde zápis na $8000 se zapnutou RAM mimo Ultimax;
+model zapisuje do RAM cartridge i C64. Chybí: zápis do flash a clockport Retro
+Replay, zatuhnutí Action Replay při čtení $DE00 a starší nebo jiné freezery
+(Action Replay MK2 až MK4, Final Cartridge III, Super Snapshot). Firmware
+volá rutiny původního KERNALu, takže potřebuje ROM hráče ze Settings.
 
 **Klávesnice a case (#10).** Klávesnice je součástka `KB1` (druh `keyboard`,
 mimo desku, na zástrčce jako zdroj); piny odpovídají CN1. Závady: `dead_key`
@@ -191,15 +214,35 @@ věří RAM. V UI je v panelu nástrojů (CARTRIDGES); port je jeden, cartridge 
 navzájem nahrazují. Pro skutečný C64: `cargo run -p c64-hw --bin diagcart --
 --sid sidtest.crt`. Další testovací programy jsou na disketě 1541-II.
 
-**Zvuk ze SID** (`src/sid.rs`, vlastní kód pod MIT podle popisu registrů, nic
-z reSID): tři hlasy s 24bitovým akumulátorem, čtyři průběhy (kombinace = AND),
-test bit, šum z 23bitového LFSR, ADSR s časy z datasheetu (lineárně) a hlasitost.
-Chybí filtr, ring modulace, synchronizace a rozdíly 6581/8580. `Machine`
-zapisuje zápisy do SID s časem v cyklech a na konci snímku z nich vyrenderuje
-44,1 kHz (`take_audio`, drží max. 0,5 s). `Simulation::take_audio` pustí zvuk
-na A/V konektor jen při `Audio::Ok` (pojistka, napájení 9 V, buffer Q3), jinak
-ticho. Godot ho přehrává přes `AudioStreamGenerator`. Zda je slyšet, dál
-rozhoduje funkční model, syntéza jen dodá, co zní.
+**Zvuk ze SID** (`src/sid.rs` a `src/sid/`, vlastní kód pod MIT podle popisu
+registrů, datasheetu a popisů změřených čipů, nic z reSID) počítá čip 8580 po
+jednotlivých cyklech phi2:
+
+- `wave.rs`: 24bitový akumulátor, čtyři průběhy, kruhová modulace, hard sync
+  (na náběžné hraně nejvyššího bitu zdroje), 23bitový šumový registr. Šum
+  zvolený spolu s jiným průběhem registr postupně vynuluje a oživí ho až test
+  bit. Bez zvoleného průběhu drží převodník asi sekundu poslední hodnotu.
+- `envelope.rs`: skutečné čítače ADSR (15bitový čítač rychlosti, dělič pro
+  exponenciální dobíhání, 8bitová obálka) včetně „ADSR bugu“: přechod na
+  kratší periodu může obálku zdržet až o 33 ms.
+- `filter.rs`: filtr se dvěma integrátory podle C70/C71 (viz níže).
+- `output.rs`: cesta na desce podle schématu Rev B (R9 10 k + C74 1000 pF =
+  dolní propust 15,9 kHz, C77 10 µF odřízne stejnosměrnou složku) a převod
+  z 1 MHz na 44,1 kHz přes sinc filtr, takže vysoké tóny nefalšují.
+
+Registry jen pro zápis vracejí při čtení asi půl sekundy poslední bajt ze
+sběrnice čipu. Samply přes `$D418` jsou na 8580 slyšet jen slabě, jako ve
+skutečnosti. Odhady, ne měření: tvar kombinovaných průběhů (model bitů, které
+se navzájem stahují k nule), křivka rezonance, doby vybíjení a zbytkový
+stejnosměrný posun. Chybí 6581, zkreslení filtru a EXT IN; C74, C76 a C77
+nejsou zatím díly na desce, takže se nedají pokazit.
+
+`C64Bus` dotaktuje čip při každém zápisu a čtení SID a na konci snímku
+(`take_audio`, drží max. 0,5 s). Tichý čip přeskakuje dopředu, hrající stojí
+asi 3 % jednoho jádra. `Simulation::take_audio` pustí zvuk na A/V konektor,
+jen když projde deskou (pojistka, napájení 9 V, buffer Q3), jinak ticho. Godot
+ho přehrává přes `AudioStreamGenerator`. Zda je slyšet, dál rozhoduje funkční
+model, syntéza jen dodá, co zní.
 
 ROM se sestaví vlastním assemblerem (`src/asm.rs`) při startu hry, takže repo
 nepotřebuje cizí nástroje. Pro skutečný C64 (např. C64 Ultimate):
@@ -306,7 +349,8 @@ ale jen když je kabel zdroje zapojený, a také zapojení a odpojení zdroje
 odpojený zdroj při zapnutí samy zapojí (za běžný bod).
 
 Pracovní plocha (#113, `game/scripts/workspace.gd`): levé tažení za věc na
-stole ji posune, jinde posouvá pohled. Věci se neotáčejí, nepřekrývají se a
+stole ji posune, jinde posouvá pohled. Deska C64, zdroj, disketová mechanika
+a TV stojí pevně (`FIXED` ve `workspace.gd`), tažení za ně posouvá pohled. Věci se neotáčejí, nepřekrývají se a
 nejdou položit na desku ani na zavřený počítač. Místa se ukládají do
 `user://settings.cfg`, sekce `workspace`; vyjmuté díly se posouvat dají, ale
 neukládají se. „Reset workspace“ v Settings vrátí vše na výchozí místa. Co

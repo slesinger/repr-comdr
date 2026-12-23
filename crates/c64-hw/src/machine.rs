@@ -13,7 +13,7 @@
 //! timing (the core counts cycles per instruction, the bus is sampled per
 //! access, not per half-cycle), the VIC-II renders text mode only and does
 //! not steal cycles, CIA timers A/B and registers without interrupts, SID
-//! sound from our own simple synth ([`crate::sid`]), open bus = last byte the CPU saw on the bus.
+//! sound from our own cycle by cycle model ([`crate::sid`]), open bus = last byte the CPU saw on the bus.
 
 use mos6502::cpu::CPU;
 use mos6502::instruction::Nmos6502;
@@ -26,7 +26,7 @@ pub use crate::cartridge::Cartridge;
 use crate::drive::{Drive, Pulls};
 use crate::firmware::Firmware;
 use crate::pla::{self, Lines, Target};
-use crate::sid::Sid;
+use crate::sid::{Sid, output::Output as SidOutput};
 use crate::sim::LogicLevel;
 
 mod trace;
@@ -821,20 +821,8 @@ impl C64Bus {
                 if !w.sid {
                     return (0, 0);
                 }
-                match addr & 0x1F {
-                    // POTX/POTY: no paddles on the control ports, the pots
-                    // read as infinite resistance.
-                    0x19 | 0x1A => (0xFF, 0xFF),
-                    0x1B => {
-                        self.sound.catch_up(self.now);
-                        (self.sound.synth.osc3(), 0xFF)
-                    }
-                    0x1C => {
-                        self.sound.catch_up(self.now);
-                        (self.sound.synth.envelope(2), 0xFF)
-                    }
-                    _ => (0, 0), // write-only registers: open bus
-                }
+                self.sound.catch_up(self.now);
+                (self.sound.synth.read((addr & 0x1F) as u8), 0xFF)
             }
             0xD800..=0xDBFF => {
                 self.select(Some(Sig::Io));
@@ -878,13 +866,19 @@ impl C64Bus {
         let target = if l.ultimax() {
             match addr {
                 0x0000..=0x0FFF => Some(Target::Ram),
+                0x8000..=0x9FFF => Some(Target::RomL),
                 0xD000..=0xDFFF => Some(Target::Io),
                 _ => None,
             }
         } else {
-            // Writes to ROM areas land in the RAM underneath.
+            // Writes to ROM areas land in the RAM underneath, and in the RAM
+            // a freezer has put there.
             match pla::cpu_read_target(addr, l) {
                 Target::Io => Some(Target::Io),
+                Target::RomL | Target::RomH => {
+                    self.cart_write(addr, val);
+                    Some(Target::Ram)
+                }
                 _ => Some(Target::Ram),
             }
         };
@@ -894,7 +888,36 @@ impl C64Bus {
                 self.dram_write(addr, val);
             }
             Some(Target::Io) => self.io_write(addr, val),
+            Some(Target::RomL) => {
+                self.select(Some(Sig::Roml));
+                self.cart_write(addr, val);
+            }
             _ => self.select(None),
+        }
+    }
+
+    fn cart_write(&mut self, addr: u16, val: u8) {
+        if let Some(c) = &self.cart {
+            self.port.window_write(c, addr, val);
+        }
+    }
+
+    /// The /RESET line goes low: the CPU's port, both CIAs, the SID, the
+    /// cartridge and the drive start again. The VIC-II has no reset pin and
+    /// the RAM keeps its contents.
+    fn reset(&mut self) {
+        self.port_ddr = 0;
+        self.port_data = 0;
+        self.cia1 = Cia::default();
+        self.cia2 = Cia::default();
+        self.sound.catch_up(self.now);
+        for r in 0..0x19 {
+            self.sid[usize::from(r)] = 0;
+            self.sound.synth.write(r, 0);
+        }
+        self.port.reset(self.cart.as_ref());
+        if let Some(d) = &mut self.drive {
+            d.reset();
         }
     }
 
@@ -1007,24 +1030,28 @@ impl C64Bus {
 }
 
 impl Bus for C64Bus {
-    /// CIA 1 and the VIC-II share the /IRQ line.
+    /// CIA 1, the VIC-II and a freezer share the /IRQ line.
     fn irq_pending(&mut self) -> bool {
         self.sync_vic();
         self.cia1.sync(self.now);
-        let pulled = (self.wiring.cia1 && self.cia1.irq()) || (self.wiring.vic && self.vic_irq());
+        let pulled = self.port.pulls_interrupts()
+            || (self.wiring.cia1 && self.cia1.irq())
+            || (self.wiring.vic && self.vic_irq());
         self.trace_irq(pulled);
         pulled
     }
 
-    /// CIA 2 and the RESTORE key share the /NMI line.
+    /// CIA 2, the RESTORE key and a freezer share the /NMI line.
     fn nmi_pending(&mut self) -> bool {
         self.cia2.sync(self.now);
-        let pulled = self.restore || (self.wiring.cia2 && self.cia2.irq());
+        let pulled =
+            self.restore || self.port.pulls_interrupts() || (self.wiring.cia2 && self.cia2.irq());
         self.trace_nmi(pulled);
         pulled
     }
 
     fn get_byte(&mut self, address: u16) -> u8 {
+        self.port.watch(false);
         let (am, av) = self.wiring.cpu_addr_stuck;
         let addr = (address & !am) | (av & am);
         // The 6510 I/O port lives inside the CPU.
@@ -1071,6 +1098,7 @@ impl Bus for C64Bus {
         self.bus_write(addr, value);
         self.record(addr, value, 0xFF, true);
         self.open_bus = value;
+        self.port.watch(true);
     }
 }
 
@@ -1096,6 +1124,8 @@ pub struct Machine {
 /// bus so a read of OSC3/ENV3 sees the chip at the cycle of the read.
 struct SidSound {
     synth: Sid,
+    /// The board's audio path behind it.
+    output: SidOutput,
     /// Cycle the synth has been clocked up to.
     synth_cycle: u64,
     /// Cycle of the next audio sample (fractional).
@@ -1112,6 +1142,7 @@ impl SidSound {
         synth.set_filter_caps(caps);
         SidSound {
             synth,
+            output: SidOutput::new(f64::from(AUDIO_RATE)),
             synth_cycle: 0,
             next_sample: 0.0,
             audio: std::collections::VecDeque::new(),
@@ -1119,13 +1150,13 @@ impl SidSound {
         }
     }
 
-    /// Clock the synth up to cycle `to`, rendering the samples due before it.
+    /// Clock the synth up to cycle `to`, taking the samples due before it.
     fn catch_up(&mut self, to: u64) {
         let step = crate::sid::PAL_CLOCK_HZ / f64::from(AUDIO_RATE);
         while self.next_sample < to as f64 {
             let at = self.next_sample as u64;
-            let sample = self.synth.clock((at - self.synth_cycle) as u32);
-            self.synth_cycle = at;
+            self.advance(at);
+            let sample = self.output.sample(self.next_sample - at as f64);
             self.audio.push_back(sample);
             if self.recent.len() == RECENT_AUDIO {
                 self.recent.pop_front();
@@ -1133,13 +1164,17 @@ impl SidSound {
             self.recent.push_back(sample);
             self.next_sample += step;
         }
-        if to > self.synth_cycle {
-            // Between samples: advance the chip, the sample is not kept.
-            self.synth.clock((to - self.synth_cycle) as u32);
-            self.synth_cycle = to;
-        }
+        self.advance(to);
         let excess = self.audio.len().saturating_sub(AUDIO_BUFFER);
         self.audio.drain(..excess);
+    }
+
+    fn advance(&mut self, to: u64) {
+        if to > self.synth_cycle {
+            self.synth
+                .run((to - self.synth_cycle) as u32, &mut self.output);
+            self.synth_cycle = to;
+        }
     }
 }
 
@@ -1204,8 +1239,8 @@ impl Machine {
     }
 
     /// Sound rendered since the last call, mono, [`AUDIO_RATE`] Hz, -1..1.
-    /// Only the SID itself: whether it reaches the A/V socket is the
-    /// simulation's call.
+    /// The SID behind a healthy audio path: whether it reaches the A/V
+    /// socket is the simulation's call.
     pub fn take_audio(&mut self) -> Vec<f32> {
         self.cpu.memory.sound.audio.drain(..).collect()
     }
@@ -1288,6 +1323,12 @@ impl Machine {
         &mut self.cpu.memory.ram
     }
 
+    /// Write as the CPU would, for tests.
+    #[cfg(test)]
+    pub(crate) fn poke(&mut self, addr: u16, val: u8) {
+        self.cpu.memory.bus_write(addr, val);
+    }
+
     /// Put a program file (load address first) into RAM and run it at
     /// `entry`: what LOAD and SYS do, for tests without the player's BASIC.
     #[cfg(test)]
@@ -1322,6 +1363,21 @@ impl Machine {
     pub fn set_restore(&mut self, down: bool) {
         self.cpu.memory.restore = down;
         self.cpu.memory.trace.dirty = true;
+    }
+
+    /// Hold or let go of the Freeze button on the cartridge.
+    pub fn set_freeze(&mut self, down: bool) {
+        let bus = &mut self.cpu.memory;
+        if let Some(c) = &bus.cart {
+            bus.port.set_freeze(c, down);
+        }
+    }
+
+    /// Pull the /RESET line, as a cartridge's Reset button does.
+    pub fn reset(&mut self) {
+        self.cpu.memory.now = self.cpu.cycles;
+        self.cpu.memory.reset();
+        self.cpu.reset();
     }
 
     /// Colour RAM nibble at `index` (0-1023), as stored.
@@ -1588,6 +1644,7 @@ mod tests {
         bus.now += 3000;
         assert_eq!(bus.io_read(0xD41C).0, 0xFF, "ENV3 after the attack");
         bus.io_write(0xD412, 0x28); // test bit
+        bus.now += 4;
         assert_eq!(bus.io_read(0xD41B).0, 0, "test bit holds OSC3 at 0");
         assert_eq!(bus.io_read(0xD419).0, 0xFF, "POTX without paddles");
     }

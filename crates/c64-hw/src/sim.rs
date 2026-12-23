@@ -391,6 +391,23 @@ impl Simulation {
         }
     }
 
+    /// Hold or let go of the Freeze button of a freezer cartridge.
+    pub fn set_freeze(&mut self, down: bool) {
+        if let Some(m) = &mut self.machine {
+            m.set_freeze(down);
+        }
+    }
+
+    /// Press the Reset button of a freezer cartridge.
+    pub fn press_reset(&mut self) {
+        if !self.cartridge.as_ref().is_some_and(Cartridge::is_freezer) {
+            return;
+        }
+        if let Some(m) = &mut self.machine {
+            m.reset();
+        }
+    }
+
     fn before_typing(&mut self) {
         if self.machine.is_some() && !self.typed {
             if self.firmware.has_basic() {

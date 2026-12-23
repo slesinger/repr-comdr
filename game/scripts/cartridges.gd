@@ -33,9 +33,33 @@ static func list(dir: String) -> Array[String]:
 	return found
 
 
-## A file name as a label for the round menu: words that wrap, not too long.
-static func label(file: String) -> String:
-	var words: Array[String] = []
-	for w in file.get_basename().replace("_", " ").replace("-", " ").replace(".", " ").split(" ", false):
-		words.append(w if w.length() <= 11 else w.left(10) + "…")
-	return " ".join(words.slice(0, 3)) + ("…" if words.size() > 3 else "")
+## Names of the folders in a folder, sorted, without the hidden ones.
+static func folders(dir: String) -> Array[String]:
+	var found: Array[String] = []
+	if DirAccess.dir_exists_absolute(dir):
+		for d in DirAccess.get_directories_at(dir):
+			if not d.begins_with("."):
+				found.append(d)
+	found.sort_custom(func(a: String, b: String) -> bool: return a.naturalnocasecmp_to(b) < 0)
+	return found
+
+
+## CRT hardware types as the list names them. What can be plugged in is up to
+## Mapper::from_crt in cartridge.rs; this only tells the player beforehand.
+const TYPES := {0: "Plain ROM", 5: "Ocean", 7: "Fun Play", 8: "Super Games", 15: "C64 Game System",
+	17: "Dinamic", 19: "Magic Desk", 32: "EasyFlash"}
+const FREEZERS := [1, 3, 9, 20, 36]
+
+
+## {type, size, known} of a .crt file, from its header alone.
+static func about(path: String) -> Dictionary:
+	var f := FileAccess.open(path, FileAccess.READ)
+	if f == null:
+		return {"type": "Cannot be read", "size": 0, "known": false}
+	var head := f.get_buffer(0x18)
+	var info := {"type": "Not a cartridge image", "size": f.get_length(), "known": false}
+	if head.size() == 0x18 and head.slice(0, 16).get_string_from_ascii() == "C64 CARTRIDGE   ":
+		var type := head[0x16] << 8 | head[0x17]
+		info.known = TYPES.has(type)
+		info.type = TYPES.get(type, "Freezer, not supported" if type in FREEZERS else "CRT type %d, not supported" % type)
+	return info

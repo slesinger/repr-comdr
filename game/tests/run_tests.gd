@@ -1058,6 +1058,7 @@ func _initialize() -> void:
 	again.free()
 	scene.ui.power.button_pressed = false
 	_cartridge_tests(scene, st, fake_basic)
+	_freezer_tests(scene)
 	st._picking = "kernal"
 	st.web_file("my kernal.bin", fake_kernal.size(), Marshalls.raw_to_base64(fake_kernal))
 	check(st.data.kernal == fake_kernal and st.paths.kernal == "user://roms/kernal/my kernal.bin",
@@ -1341,12 +1342,16 @@ func _workspace_tests(scene: Node) -> void:
 	check(scene.workspace.places.is_empty(), "everything at home")
 	# The headless window is tiny: drags are given in world points.
 	var screen := func(x: float, y: float, z: float) -> Vector2: return scene.camera.unproject_position(Vector3(x, y, z))
-	for name: String in ["meter", "drive", "tv", "PSU", "KB1", "case", "screws", "air"]:
+	for name: String in ["meter", "scope", "KB1", "case", "screws", "air", "drive", "tv", "PSU"]:
 		var node: Node3D = scene._item_node(name)
 		var mid: Vector2 = scene._item_rect(name, Vector2(node.position.x, node.position.z)).get_center()
 		var c := Vector3(mid.x, 0.041, mid.y)
 		var hit: Dictionary = scene._hit_ray(c + Vector3(0, 0.5, 0), c - Vector3(0, 0.02, 0))
-		check(scene._item_of(hit) == name, "%s can be grabbed: %s" % [name, hit])
+		if name in scene.Workspace.FIXED:
+			check(name in [hit.get("instrument", ""), hit.get("d", "")] and scene._item_of(hit) == "",
+				"%s stays where it is: %s" % [name, hit])
+		else:
+			check(scene._item_of(hit) == name, "%s can be grabbed: %s" % [name, hit])
 	var meter: Node3D = scene.instruments.meter
 	var home: Vector3 = meter.position
 	var view: Vector3 = scene.cam_target
@@ -1381,13 +1386,19 @@ func _workspace_tests(scene: Node) -> void:
 	check(scene._hit_ray(plug + Vector3(0, 0.2, 0), plug).get("d", "") == "CN7", "the closed computer is switched at its plug")
 	scene._set_case(false, false)
 	check(is_equal_approx(scene.instruments.brush.position.z, 0.11), "and comes back")
-	# The whole way with the mouse: the TV moves, a drag on the board pans.
+	# The whole way with the mouse: the meter moves, a drag on the TV or the
+	# board pans.
 	await physics_frame
 	await physics_frame
 	scene.camera.fov = 50
+	var meter_from: Vector2 = screen.call(rest.x, 0.05, rest.z)
+	_drag(scene, meter_from, meter_from + Vector2(0, -8))
+	check(meter.position.z < rest.z - 0.02 and scene.cam_target == view, "meter dragged with the mouse: %s" % meter.position)
 	var tv_from: Vector2 = screen.call(0.0, 0.32, -0.38)
 	_drag(scene, tv_from, tv_from + Vector2(12, 0))
-	check(scene.tv_node.position.x > 0.02 and scene.cam_target == view, "TV dragged with the mouse: %s" % scene.tv_node.position)
+	check(scene.tv_node.position == scene.TV_POS and scene.cam_target.x < view.x, "a drag on the TV moves the view")
+	scene.cam_target = view
+	scene._update_camera()
 	var on_board: Vector2 = screen.call(0.0, 0.05, 0.0)
 	_drag(scene, on_board, on_board + Vector2(-12, 0))
 	check(scene.cam_target.x > view.x, "a drag on the board moves the view")
@@ -1396,7 +1407,62 @@ func _workspace_tests(scene: Node) -> void:
 		"Reset workspace")
 	again.load_from(scene.settings_path)
 	check(again.places.is_empty(), "also in the file")
+	# Settings from when the TV could be moved, with the meter in its place.
+	again.places = {"tv": Vector2(0.4, 0.3), "meter": Vector2(0.0, -0.38), "brush": Vector2(0.0, 0.11)}
+	again.save()
+	scene.workspace.load_from(scene.settings_path)
+	scene._clear_fixed_spots()
+	check(scene.tv_node.position == scene.TV_POS and meter.position == home, "the TV is home and nothing stands in it")
+	again.load_from(scene.settings_path)
+	check(again.places.keys() == ["brush"] and not again.had_fixed, "the rest is kept: %s" % again.places)
+	scene.ui.settings.workspace_reset.emit()
 	DirAccess.remove_absolute(scene.settings_path)
+
+
+## A freezer cartridge has two buttons, at the connector and at the TV picture.
+func _freezer_tests(scene: Node) -> void:
+	var menu: Control = scene.ui.menu
+	var labels := func() -> Array: return menu.items.map(func(i: Dictionary) -> String: return i.label)
+	var at := Vector2(600, 400)
+	var ar := PackedByteArray()  # $E000: LDA #5, STA $D020 (green border), wait here
+	ar.resize(0x2000)
+	for at_byte: Array in [[0, [0xA9, 5, 0x8D, 0x20, 0xD0, 0x4C, 5, 0xE0]], [0x1FFA, [0, 0xE0, 0, 0xE0, 0, 0xE0]]]:
+		for i in at_byte[1].size():
+			ar[at_byte[0] + i] = at_byte[1][i]
+	var image := "C64 CARTRIDGE   ".to_ascii_buffer()
+	image.append_array([0, 0, 0, 0x40, 1, 0, 0, 1])
+	image.resize(0x40)
+	image.append_array("CHIP".to_ascii_buffer())
+	image.append_array([0, 0, 0x20, 0x10, 0, 0, 0, 0, 0x80, 0, 0x20, 0])
+	image.append_array(ar)
+	var border := func() -> Color:
+		var px: PackedByteArray = scene.bench.frame_rgba()
+		return Color8(px[0], px[1], px[2])
+	check(scene.bench.insert_cart_file("ar.crt", image) == "", "an Action Replay plugs in")
+	scene._part_menu(at, "CN6")
+	var freeze_at: int = labels.call().find("Freeze")
+	check(labels.call()[freeze_at + 1] == "Reset" and menu.items[freeze_at].why != "",
+		"its buttons need the power on: %s" % [labels.call()])
+	menu.close()
+	scene.ui.power.button_pressed = true
+	scene.bench.boot()
+	var before: Color = border.call()
+	scene._screen_menu(at)
+	menu.choose(labels.call().find("Freeze"))
+	for i in 5:
+		scene.bench.run_frame()
+	var frozen: Color = border.call()
+	check(frozen != before and frozen.g > frozen.r and frozen.g > frozen.b, "Freeze starts the cartridge: %s" % frozen)
+	scene.bench.freeze_button(false)
+	scene._part_menu(at, "CN6")
+	menu.choose(labels.call().find("Reset"))
+	scene.bench.boot()
+	check(border.call() == before, "Reset boots the C64 again: %s" % border.call())
+	scene.ui.power.button_pressed = false
+	check(scene.bench.remove_cart() == "", "the freezer comes out")
+	scene._part_menu(at, "CN6")
+	check(not labels.call().has("Freeze"), "no buttons without it")
+	menu.close()
 
 
 ## #119, #120: the player's cartridges from a folder, at the connector CN6.
@@ -1407,9 +1473,11 @@ func _cartridge_tests(scene: Node, st: Node, rom: PackedByteArray) -> void:
 	var dir := ProjectSettings.globalize_path("user://test_carts")
 	DirAccess.make_dir_recursive_absolute(dir)
 	st.set_cart_dir(dir)
-	scene._cart_menu(at)
-	check(labels.call() == ["Diag cart", "SID test cart", "Add files"], "empty folder: %s" % [labels.call()])
-	menu.close()
+	var dialog: Control = scene.ui.cart_dialog
+	scene._choose_cart()
+	check(dialog.visible and dialog.names() == ["Diag cart", "SID test cart"] and dialog.note().contains("No .crt"),
+		"empty folder: %s" % [dialog.names()])
+	dialog.hide()
 	# Magic Desk with two banks, and one of a kind the game does not know.
 	var crt := func(type: int) -> PackedByteArray:
 		var d := "C64 CARTRIDGE   ".to_ascii_buffer()
@@ -1426,27 +1494,59 @@ func _cartridge_tests(scene: Node, st: Node, rom: PackedByteArray) -> void:
 	names.append("notes.txt")
 	for n: String in names:
 		var f := FileAccess.open(dir.path_join(n), FileAccess.WRITE)
-		f.store_buffer(crt.call(1 if n == "Freezer.crt" else 19))
+		f.store_buffer(crt.call(3 if n == "Freezer.crt" else 19))
 		f.close()
+	DirAccess.make_dir_recursive_absolute(dir.path_join("Tools"))
+	DirAccess.copy_absolute(dir.path_join("Game 1.crt"), dir.path_join("Tools/Inner.crt"))
 	st.show_carts()
 	check(st._cart_note.text.begins_with("9 .crt"), "Settings count the files: " + st._cart_note.text)
 	scene._part_menu(at, "CN6")
 	menu.choose(labels.call().find("Plug in a cartridge"))
-	check(menu.visible and labels.call()[0] == "Freezer" and labels.call()[6] == "More…", "first page: %s" % [labels.call()])
-	menu.choose(0)
-	check(scene.bench.cart_kind() == "" and scene.ui.log.text.contains("freezer"), scene.ui.log.text)
-	scene._cart_menu(at)
-	menu.choose(6)
-	check(labels.call()[2] == "Magic Desk game", "second page: %s" % [labels.call()])
-	menu.choose(2)
-	check(scene.bench.cart_kind() == "own" and scene.bench.cart_name() == "Magic_Desk-game.CRT", scene.ui.log.text)
+	check(dialog.visible and dialog.names().slice(0, 5) == ["Diag cart", "SID test cart", "Tools", "Freezer.crt", "Game 0.crt"]
+		and dialog.names().size() == 12, "the dialog lists folders and files: %s" % [dialog.names()])
+	dialog.select_name("Freezer.crt")
+	check(dialog.tree.get_selected().get_text(1).begins_with("Freezer"), "type: " + dialog.tree.get_selected().get_text(1))
+	dialog.confirm()
+	check(scene.bench.cart_kind() == "" and dialog.visible and dialog.note().contains("freezer"), "refused: " + dialog.note())
+	# Its search takes the keys, not the C64; Escape closes it.
+	scene.ui.type_toggle.button_pressed = true
+	check(not scene._typing(), "no typing on the C64 behind the dialog")
+	var esc := InputEventKey.new()
+	esc.keycode = KEY_ESCAPE
+	esc.pressed = true
+	scene._input(esc)
+	check(not dialog.visible and scene._typing(), "Escape closes only the dialog")
+	scene.ui.type_toggle.button_pressed = false
+	scene._choose_cart()
+	dialog.select_name("Tools")
+	dialog.confirm()
+	check(dialog.names() == ["Inner.crt"], "in the folder: %s" % [dialog.names()])
+	dialog.go_up()
+	check(dialog.tree.get_selected().get_text(0) == "Tools", "back up, on the folder it came from")
+	dialog.filter.text = "magic"
+	dialog.refresh()
+	check(dialog.names() == ["Magic_Desk-game.CRT"], "search: %s" % [dialog.names()])
+	scene.ui.power.button_pressed = true
+	scene._choose_cart()
+	dialog.select_name("Magic_Desk-game.CRT")
+	dialog.confirm()
+	check(dialog.plug.disabled and not scene.bench.has_cart(), "not while the machine is on: " + dialog.note())
+	scene.ui.power.button_pressed = false
+	scene._choose_cart()
+	dialog.select_name("Magic_Desk-game.CRT")
+	dialog.confirm()
+	check(not dialog.visible and scene.bench.cart_kind() == "own" and scene.bench.cart_name() == "Magic_Desk-game.CRT",
+		scene.ui.log.text)
 	check(scene.ui.own_cart.button_pressed, "the tools panel shows it")
 	scene._part_menu(at, "CN6")
 	menu.choose(labels.call().find("Pull the cartridge"))
 	check(not scene.bench.has_cart(), "pulled out")
 	scene.ui.own_cart.button_pressed = true
-	check(menu.visible and not scene.ui.own_cart.button_pressed, "the panel's button asks which one")
-	menu.close()
+	check(dialog.visible and not scene.ui.own_cart.button_pressed, "the panel's button asks which one")
+	dialog.select_name("Diag cart")
+	dialog.confirm()
+	check(not dialog.visible and scene.bench.cart_kind() == "diag", "our own cartridge from the dialog")
+	scene.ui.cart.button_pressed = false
 	var again: Node = load("res://scripts/rom_settings.gd").new()
 	again.load_from(scene.settings_path)
 	check(again.carts_folder() == dir, "the folder is remembered")
@@ -1459,6 +1559,8 @@ func _cartridge_tests(scene: Node, st: Node, rom: PackedByteArray) -> void:
 		"beside the game, on a Mac beside the .app")
 	for n: String in names:
 		DirAccess.remove_absolute(dir.path_join(n))
+	DirAccess.remove_absolute(dir.path_join("Tools/Inner.crt"))
+	DirAccess.remove_absolute(dir.path_join("Tools"))
 	st._picking = st.CARTS
 	st.web_file("web game.crt", rom.size(), Marshalls.raw_to_base64(rom))
 	check(scene.Cartridges.list(scene.Cartridges.WEB_DIR) == ["web game.crt"], "a cartridge added in the browser")

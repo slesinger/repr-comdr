@@ -5,18 +5,24 @@ extends RefCounted
 
 const TABLE := Rect2(-0.7, -0.45, 1.4, 0.9)
 const SECTION := "workspace"
+const FIXED := ["tv", "drive", "PSU"]  # these stay at home, like the computer
 
 var places := {}  # item -> Vector2; an item that is not here lies at home
+var had_fixed := false  # the file had places of FIXED things: from when they could move
 var _file := ""
 
 
 func load_from(file: String) -> void:
 	_file = file
 	places.clear()
+	had_fixed = false
 	var cfg := ConfigFile.new()
 	if cfg.load(file) != OK or not cfg.has_section(SECTION):
 		return
 	for name in cfg.get_section_keys(SECTION):
+		if name in FIXED:
+			had_fixed = true
+			continue
 		var at: Variant = cfg.get_value(SECTION, name)
 		if at is Vector2 and at.is_finite():
 			places[name] = at.clamp(TABLE.position, TABLE.end)

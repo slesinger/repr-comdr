@@ -85,6 +85,7 @@ const C64Keys = preload("res://scripts/c64_keys.gd")
 const SmellMap = preload("res://scripts/smell_map.gd")
 const RomSettings = preload("res://scripts/rom_settings.gd")
 const Cartridges = preload("res://scripts/cartridges.gd")
+const CartridgeDialog = preload("res://scripts/cartridge_dialog.gd")
 const Floppy = preload("res://scripts/floppy.gd")
 const Keyboard = preload("res://scripts/keyboard.gd")
 const C64Case = preload("res://scripts/c64c_case.gd")
@@ -117,6 +118,7 @@ func _ready() -> void:
 		ui.case_select.add_item(id)
 	if ids.size() > 0:
 		_load_case(ids[0])
+		_clear_fixed_spots()
 
 
 # ---------------------------------------------------------------- sound ----
@@ -768,6 +770,19 @@ func _build_ui() -> void:
 	layer.add_child(ui.settings)
 	ui.settings.changed.connect(_on_roms_changed)
 	ui.settings.workspace_reset.connect(_reset_workspace)
+	ui.cart_dialog = CartridgeDialog.new()
+	layer.add_child(ui.cart_dialog)
+	ui.cart_dialog.file_chosen.connect(_plug_cart_file)
+	ui.cart_dialog.ours_chosen.connect(func(kind: String) -> void:
+		ui.cart_dialog.hide()
+		_on_cart(true, kind))
+	ui.cart_dialog.folder_wanted.connect(ui.settings.choose_carts)
+	ui.cart_dialog.visibility_changed.connect(_show_typing)
+	ui.settings.carts_changed.connect(func(problem: String) -> void:
+		if ui.cart_dialog.visible:
+			ui.cart_dialog.set_folder(ui.settings.carts_folder())
+			if problem != "":
+				ui.cart_dialog.show_problem(problem))
 	layer.add_child(ui.menu)  # over everything
 
 
@@ -1657,7 +1672,7 @@ func _cart_button(box: Node, kind: String, label: String, tip: String) -> Button
 func _on_cart(plug: bool, kind := "diag") -> void:
 	if plug and kind == "own":
 		_show_carts()  # not in yet: first choose which one
-		_cart_menu(get_viewport().get_mouse_position())
+		_choose_cart()
 		return
 	var err: String = bench.insert_cart(kind) if plug else bench.remove_cart()
 	if err != "":
@@ -1669,39 +1684,50 @@ func _on_cart(plug: bool, kind := "diag") -> void:
 
 
 ## Plug in a .crt file from the player's folder (#119).
-func _plug_cart_file(file: String) -> void:
-	var path: String = ui.settings.carts_folder().path_join(file)
+func _plug_cart_file(path: String) -> void:
+	var file := path.get_file()
 	var f := FileAccess.open(path, FileAccess.READ)
 	var err := "cannot read it"
 	if f != null:
 		err = "it is too big for a cartridge" if f.get_length() > RomSettings.MAX_FILE \
 			else str(bench.insert_cart_file(file, f.get_buffer(f.get_length())))
 	ui.log.text = "%s: %s" % [file, err] if err != "" else "%s plugged in." % file
+	if err != "":
+		ui.cart_dialog.show_problem(ui.log.text)
+	else:
+		ui.cart_dialog.hide()
 	_show_carts()
 	_refresh()
 
 
-const CARTS_ON_PAGE := 6
+## Choose the cartridge to plug in: the player's files and our two.
+func _choose_cart() -> void:
+	ui.cart_dialog.open(ui.settings.carts_folder(), "Switch the power off first." if bench.is_powered() else "",
+		costs.get("cartridge", 1), bench.cart_name())
 
 
-## The cartridges to plug in: the player's files and our two, in pages.
-func _cart_menu(pos: Vector2, page := 0) -> void:
-	var live := "Switch the power off first." if bench.is_powered() else ""
-	var cost: int = costs.get("cartridge", 1)
-	var files := Cartridges.list(ui.settings.carts_folder())
-	var pages := maxi(1, ceili(files.size() / float(CARTS_ON_PAGE)))
+## The buttons on a freezer cartridge; nothing without one in the port.
+func _freezer_items() -> Array[Dictionary]:
 	var items: Array[Dictionary] = []
-	for file in files.slice(page * CARTS_ON_PAGE, (page + 1) * CARTS_ON_PAGE):
-		items.append(RadialMenu.item(Cartridges.label(file), cost, file, _plug_cart_file.bind(file), live))
-	if pages > 1:
-		items.append(RadialMenu.item("More…", -1, "Page %d of %d." % [page + 1, pages],
-			_cart_menu.bind(pos, (page + 1) % pages)))
-	items.append(RadialMenu.item("Diag cart", cost, "Our diagnostic cartridge.", _on_cart.bind(true, "diag"), live))
-	items.append(RadialMenu.item("SID test cart", cost, "Our SID test program.", _on_cart.bind(true, "sid"), live))
-	items.append(RadialMenu.item("Add files", -1,
-		"Settings: add .crt files." if OS.has_feature("web") else "Settings: the folder with your .crt files.",
-		func() -> void: ui.settings.visible = true))
-	_show_menu(pos, "Cartridge" if files.size() > 0 else "Cartridge\nno .crt\nfiles yet", items)
+	if bench.cart_is_freezer():
+		var off := "" if bench.is_powered() else "Switch the power on first."
+		items.append(RadialMenu.item("Freeze", 0, "The cartridge's button: stop the program and open the freezer's menu.",
+			_on_freeze, off))
+		items.append(RadialMenu.item("Reset", 0, "The cartridge's button: restart the C64, its memory stays.",
+			_on_reset_button, off))
+	return items
+
+
+func _on_freeze() -> void:
+	bench.freeze_button(true)
+	ui.log.text = "Freeze pressed."
+	await get_tree().create_timer(0.15).timeout  # a finger's press
+	bench.freeze_button(false)
+
+
+func _on_reset_button() -> void:
+	bench.reset_button()
+	ui.log.text = "Reset pressed."
 
 
 func _cart_label(kind: String) -> String:
@@ -1945,9 +1971,10 @@ func _process(delta: float) -> void:
 func _put_tools_away() -> bool:
 	if not ui.has("type_toggle"):
 		return false
-	if ui.settings.visible:
-		ui.settings.visible = false
-		return true
+	for dialog: Control in [ui.cart_dialog, ui.settings]:
+		if dialog.visible:
+			dialog.visible = false
+			return true
 	if ui.type_toggle.button_pressed:
 		ui.type_toggle.button_pressed = false
 		return true
@@ -1977,7 +2004,7 @@ func _input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 		return
 	if event.pressed and event.keycode == KEY_ESCAPE and (ui.type_toggle.button_pressed or selected != "KB1"
-			or ui.settings.visible) and _put_tools_away():
+			or ui.settings.visible or ui.cart_dialog.visible) and _put_tools_away():
 		get_viewport().set_input_as_handled()
 		return
 	if not _typing():
@@ -1997,6 +2024,8 @@ func _input(event: InputEvent) -> void:
 ## keyboard is the selected part (#111).
 func _typing() -> bool:
 	if not ui.has("type_toggle"):
+		return false
+	if ui.cart_dialog.visible:  # its search takes the keys
 		return false
 	return ui.type_toggle.button_pressed or (selected == "KB1" and not ui.settings.visible)
 
@@ -2216,7 +2245,8 @@ func _set_case(closed: bool, animate: bool) -> void:
 
 # ---------------------------------------------------------- workspace ----
 # #113: a left drag on a thing on the table moves it, on anything else it
-# moves the view. Only the computer itself stays where it is. An item is an
+# moves the view. The computer, the supply, the drive and the TV stay where
+# they are (Workspace.FIXED). An item is an
 # instrument's name, "PSU", "KB1" or "part:" and a designator for a loose part;
 # all but the loose parts are remembered (workspace.gd).
 var workspace := Workspace.new()
@@ -2242,14 +2272,14 @@ func _item_of(hit: Dictionary) -> String:
 	var name: String = hit.get("instrument", "")
 	var d: String = hit.get("d", "")
 	if name == "drive_cable":
-		return "drive"
+		return ""
 	if hit.get("table", false):
 		return "part:" + d
 	if d != "" and component_data[d].get("off_board", false):
 		name = d
 	if name in ["case", "KB1"] and (case_closed or (_case_tween != null and _case_tween.is_running())):
 		return ""  # that is the computer
-	return name
+	return "" if name in Workspace.FIXED else name
 
 
 ## An item's footprint when it lies at `at`. Items never turn, so it is
@@ -2377,6 +2407,23 @@ func _drop_item() -> void:
 	if not _moving.name.begins_with("part:"):
 		workspace.save()
 	_moving = {}
+
+
+## Settings from when the TV, the drive and the supply could be moved: they are
+## home again, and what the player had put there goes home too.
+func _clear_fixed_spots() -> void:
+	if not workspace.had_fixed:
+		return
+	for name: String in workspace.places.keys():
+		var r := _item_rect(name, workspace.places[name])
+		for fixed: String in Workspace.FIXED:
+			var home: Vector3 = item_home[fixed]
+			if r.intersects(_item_rect(fixed, Vector2(home.x, home.z))):
+				workspace.places.erase(name)
+				break
+	workspace.save()
+	keyboard_home.origin = _spot("KB1")
+	_set_case(case_closed, false)
 
 
 ## Settings: everything back to where it was in a new game; loose parts are
@@ -2593,10 +2640,11 @@ func _part_menu(pos: Vector2, d: String) -> void:
 	if d == "CN4":
 		items.append(_drive_item())
 	if d == "CN6":
+		items.append_array(_freezer_items())
 		if bench.has_cart():
 			items.append(RadialMenu.item("Pull the cartridge", -1, bench.cart_name(), _on_cart.bind(false), live))
 		items.append(RadialMenu.item("Another cartridge" if bench.has_cart() else "Plug in a cartridge", -1,
-			"Choose one of your .crt files or of our test cartridges.", _cart_menu.bind(pos), live))
+			"Choose one of your .crt files or of our test cartridges.", _choose_cart))
 	if d == "CN1":
 		var kb_in: bool = not bench.is_removed("KB1")
 		items.append(RadialMenu.item("Unplug the keyboard" if kb_in else "Plug in the keyboard",
@@ -3202,7 +3250,7 @@ const INSTRUMENT_TIPS := {
 	"meter": "Multimeter: click to use it",
 	"scope": "Oscilloscope: click to use it",
 	"logic": "Logic probe: click to pick it up",
-	"tv": "TV: drag it where you want it",
+	"tv": "TV",
 	"screws": "Screws of the case",
 	"drive": "1541-II disk drive",
 	"case": "C64C case: click to put it on or take it off",
@@ -3769,9 +3817,9 @@ func _on_screen_right_click(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 
 
-## #112: zoom and sound of the TV.
+## #112: zoom and sound of the TV; a freezer's buttons are at hand here too.
 func _screen_menu(pos: Vector2) -> void:
-	var items: Array[Dictionary] = []
+	var items := _freezer_items()
 	for z in [2.0, 4.0]:
 		var now: bool = screen_zoom == z
 		items.append(RadialMenu.item("Normal size" if now else "Zoom %dx" % z, -1,
