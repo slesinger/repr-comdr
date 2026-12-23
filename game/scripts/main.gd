@@ -2167,6 +2167,13 @@ func _release_key() -> void:
 	_held_keys.clear()
 
 
+## Contact cleaner on a part (#146), from the can or from the menu.
+func _on_clean_contacts(d: String) -> void:
+	var err: String = bench.clean_contacts(d)
+	ui.log.text = err if err != "" else "The contacts of %s are clean. Switch on and see whether it helped." % d
+	_refresh()
+
+
 func _on_clean_keys() -> void:
 	var problem: String = bench.clean_keyboard()
 	ui.log.text = problem if problem != "" else "The keyboard's contacts are clean."
@@ -2672,6 +2679,9 @@ func _part_menu(pos: Vector2, d: String) -> void:
 		items.append(RadialMenu.item("Touch", look, "How warm is it?", _measure.bind("touch")))
 		items.append(RadialMenu.item("Smell", look, "Burnt? Leaking?", _measure.bind("nose")))
 		items.append(RadialMenu.item("Magnifier", look, "Look for visible damage.", _magnify.bind(d)))
+		if bench.is_socketed(d) or component_data[d].get("connector", false):
+			items.append(RadialMenu.item("Contact cleaner", costs.get("clean_contacts", 2),
+				"Spray the contacts and work it in: takes oxide off.", _on_clean_contacts.bind(d), live))
 	if d == "CN4":
 		items.append(_drive_item())
 	if d == "CN6":
@@ -3306,6 +3316,7 @@ const INSTRUMENT_TIPS := {
 	"nose": "Nose: click to smell the whole board",
 	"air": "Compressed air: blows loose dust off",
 	"alcohol": "Isopropyl alcohol: spray it on before the brush or the swabs",
+	"contact": "Contact cleaner: spray it on a connector or into a chip's socket",
 	"brush": "Toothbrush: scrubs dirt off where it is wet with alcohol",
 	"swab": "Cotton swabs: small and thorough, where it is wet with alcohol",
 }
@@ -3318,6 +3329,7 @@ const TOOL_SPOTS := {
 	"nose": [Vector3(0.215, 0.042, 0.15), -0.15],
 	"air": [Vector3(0.285, 0.04, 0.005), 0.0],
 	"alcohol": [Vector3(0.29, 0.04, 0.07), -0.7],
+	"contact": [Vector3(0.33, 0.04, 0.04), 0.4],
 }
 var instruments := {}  # name -> its node on the table
 var instrument_views := {}  # name -> SubViewport drawing its screen
@@ -4111,6 +4123,7 @@ func _build_cleaning_buttons(box: Node) -> void:
 	var tips := {
 		"air": "Blows the loose dust off the board and the parts. Grease and soot stay.",
 		"alcohol": "Spray it on: for %d seconds the brush and the swabs can work there.\nMachine off." % Cleaning.WET_S,
+		"contact": "Takes the oxide off the contacts of a connector or a chip's socket.\nClick the part. Machine off.",
 		"brush": "Scrubs grime, soot and dried electrolyte off. Only on a spot wet with alcohol.\nLeaves a thin film. Machine off.",
 		"swab": "Small and thorough, takes the last film off. Only on a spot wet with alcohol.\nMachine off.",
 	}
@@ -4118,7 +4131,7 @@ func _build_cleaning_buttons(box: Node) -> void:
 		var b := Button.new()
 		b.toggle_mode = true
 		b.button_group = group
-		b.text = "%s  ·%d" % [Cleaning.TOOLS[key].name, costs.get("measure", 1)]
+		b.text = "%s  ·%d" % [Cleaning.TOOLS[key].name, costs.get("clean_contacts" if key == "contact" else "measure", 1)]
 		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		b.tooltip_text = tips[key] + "\nHold the left button and move over the board."
 		b.toggled.connect(func(on: bool) -> void:
@@ -4187,7 +4200,15 @@ func _clean_press(pos: Vector2) -> bool:
 		_clean_hint = "Switch the power off first."
 		_show_clean_state()
 		return true
-	if not _clean_paid:
+	if clean_tool == "contact":
+		var d: String = _hit_at(pos).get("d", "")
+		if d == "":
+			_clean_hint = "Spray it on a connector or on a chip in a socket."
+			_show_clean_state()
+			return true
+		_on_clean_contacts(d)
+		_show_result(ui.log.text, pos)
+	elif not _clean_paid:
 		_clean_paid = true
 		bench.use_cleaning_tool(Cleaning.TOOLS[clean_tool].name)
 		_refresh()

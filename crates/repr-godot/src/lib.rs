@@ -722,6 +722,24 @@ impl RepairBench {
         }
     }
 
+    /// Contact cleaner on a connector or a chip's socket (machine off). ""
+    /// or the reason. Charged whether the contacts were bad or not.
+    #[func]
+    fn clean_contacts(&mut self, designator: GString) -> GString {
+        let d = designator.to_string();
+        match self.sim.as_mut().map(|s| s.clean_contacts(&d)) {
+            None => GString::from("no case loaded"),
+            Some(Ok(_)) => {
+                self.charge(
+                    format!("Contact cleaner on {d}"),
+                    effort::COST_CLEAN_CONTACTS,
+                );
+                GString::new()
+            }
+            Some(Err(e)) => GString::from(e.as_str()),
+        }
+    }
+
     /// Hold or let go of the RESTORE key (not in the keyboard matrix).
     #[func]
     fn restore_key(&mut self, down: bool) {
@@ -1228,6 +1246,7 @@ impl RepairBench {
         d.set("bridge", i64::from(effort::COST_BRIDGE));
         d.set("hint", i64::from(effort::COST_HINT));
         d.set("clean_keys", i64::from(effort::COST_CLEAN_KEYS));
+        d.set("clean_contacts", i64::from(effort::COST_CLEAN_CONTACTS));
         d
     }
 

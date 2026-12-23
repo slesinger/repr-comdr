@@ -46,6 +46,10 @@ fn broken_and_fixable(case: &c64_hw::Case) {
             c64_hw::fault::Fault::ColdJoint { component, pin } if component.starts_with("CN") => {
                 assert_eq!(sim.reflow(&component, pin), Ok(true), "{}", case.id);
             }
+            // Contact cleaner, on a connector or in a socket.
+            c64_hw::fault::Fault::DirtyContact { component, .. } => {
+                assert!(sim.clean_contacts(&component).is_ok(), "{}", case.id);
+            }
             f => sim.replace(f.component()).unwrap(),
         }
     }

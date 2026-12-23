@@ -27,6 +27,9 @@ pub struct Case {
     /// schematic and its place on the board (harder levels, #21).
     #[serde(default)]
     pub unreadable: Vec<String>,
+    /// Chips that sit in a socket when the machine comes in.
+    #[serde(default)]
+    pub sockets: Vec<String>,
     /// What Petr says when the player calls him, see [`crate::hints`].
     #[serde(default)]
     pub hints: Vec<Hint>,
@@ -81,7 +84,7 @@ impl Case {
     /// Build a fresh simulation for this case, powered off.
     pub fn start(&self) -> Option<Simulation> {
         let board = crate::builtin::board(&self.board)?;
-        Some(Simulation::new(board, self.faults.clone()))
+        Some(Simulation::new(board, self.faults.clone()).with_sockets(&self.sockets))
     }
 }
 

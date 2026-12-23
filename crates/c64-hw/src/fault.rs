@@ -31,6 +31,10 @@ pub enum Fault {
     /// replacing the part) fixes it. The leg floats: the chip sees an open
     /// input, an output reaches nothing.
     ColdJoint { component: String, pin: u8 },
+    /// Oxide or dirt on one contact of a connector or a chip socket: no
+    /// connection there (#146). Contact cleaner helps, and so does reseating
+    /// a socketed chip, which wipes its contacts.
+    DirtyContact { component: String, pin: u8 },
     /// Broken copper trace right at one pin (corrosion, a crack, a slipped
     /// screwdriver): the pin is cut off its net like a cold joint, but the
     /// part and its joint are fine. Neither resoldering nor a new part
@@ -62,7 +66,9 @@ pub enum PinLevel {
 impl Fault {
     /// This fault cuts pin `pin` of `designator` off its net.
     pub fn cuts(&self, designator: &str, pin: u8) -> bool {
-        matches!(self, Fault::ColdJoint { component, pin: p } | Fault::OpenTrace { component, pin: p }
+        matches!(self, Fault::ColdJoint { component, pin: p }
+            | Fault::DirtyContact { component, pin: p }
+            | Fault::OpenTrace { component, pin: p }
             if component == designator && *p == pin)
     }
 
@@ -79,6 +85,7 @@ impl Fault {
             | Fault::Overvoltage { component, .. }
             | Fault::StuckPin { component, .. }
             | Fault::ColdJoint { component, .. }
+            | Fault::DirtyContact { component, .. }
             | Fault::OpenTrace { component, .. }
             | Fault::Dried { component, .. }
             | Fault::Leaky { component, .. }

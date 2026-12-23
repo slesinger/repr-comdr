@@ -94,6 +94,9 @@ pub fn is_plugged(c: &ComponentDef) -> bool {
 /// Opening the keyboard (its many small screws) and cleaning the contacts.
 pub const COST_CLEAN_KEYS: u32 = 4;
 
+/// Contact cleaner on one connector or socket, worked in and wiped off.
+pub const COST_CLEAN_CONTACTS: u32 = 2;
+
 /// Pulling a chip from its socket with an IC puller, or plugging one in.
 pub const COST_SOCKET_SWAP: u32 = 1;
 /// Extra over soldering the pins: cutting and seating a new socket.

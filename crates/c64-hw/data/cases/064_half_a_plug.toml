@@ -1,0 +1,34 @@
+id = "064_half_a_plug"
+board = "250469"
+title = "Sound went with the damp"
+customer = "It stood in a damp room. Picture yes, sound no, and the tape doesn't run either. I bought a new power supply, no change. The fuse is good, I looked."
+difficulty = 3
+# Oxide on a 9 V AC contact of the power connector.
+faults = [ { kind = "dirty_contact", component = "CN7", pin = 6 } ]
+background = """
+The C64 gets two voltages through one plug. The 5 V keeps the computer alive,
+the 9 V AC makes the supply of the sound chip and of the tape motor. One of
+the two AC contacts in CN7 is oxidised, so the circuit is not closed and
+everything that lives on 9 V is dead. It looks just like a blown fuse, but
+there is nothing in front of the fuse either. For a missing SID voltage the
+guides send you to the switch, the socket and the supply. Made up for the game.
+"""
+sources = [
+  "https://blog.retroleum.co.uk/electronics-articles/commodore-64-breadbin-common-faults/ (no SID voltage: check power switch, power socket and PSU)",
+  "https://ist.uwaterloo.ca/~schepers/MJK/no_sound.html (fuse and SID supply)",
+]
+
+# What Petr says when the player calls him, in the order of the repair (see hints.rs).
+[[hints]]
+to = "CN7"
+done = ["F1 pin 1", "F1 pin 2", "CN7 pin 6", "CN7 pin 7"]
+say = "Sound and tape together: that is the 9 V AC. Measure it at the fuse, AC volts on F1 pin 1."
+
+[[hints]]
+to = "CN7"
+done = ["Magnify CN7", "CN7 pin 6", "CN7 pin 7"]
+say = "Nothing in front of the fuse, and the supply is new. So where does it get lost? Go back to the plug: CN7."
+
+[[hints]]
+to = "CN7"
+say = "The contact of pin 6 is dark. Contact cleaner on CN7."

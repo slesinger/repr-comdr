@@ -439,6 +439,30 @@ func _initialize() -> void:
 		"fixed random job reveals the case: " + scene.ui.title.text)
 	check(scene.ui.log.text.contains(job.get("id", "?")), "log names the case: " + scene.ui.log.text)
 
+	# Contact cleaner (#146): from the can on the table, on a connector or a socket.
+	scene._load_case("063_tape_wont_turn")
+	var before_spray: int = scene.bench.effort().spent
+	scene._use_instrument("contact")
+	check(scene.clean_tool == "contact" and scene.clean_node != null, "a click on the can takes it")
+	scene._on_clean_contacts("U6")
+	check(scene.ui.log.text.contains("soldered") and scene.bench.effort().spent == before_spray, "no contacts on a soldered chip")
+	var edge: Node3D = scene.component_nodes["CN3"].get_parent()
+	scene.camera.global_position = edge.global_position + Vector3(0, 0.15, 0.02)
+	scene.camera.look_at(edge.global_position)
+	await physics_frame
+	await physics_frame
+	scene._clean_press(scene.camera.unproject_position(edge.global_position))
+	scene._stop_wiping()
+	check(scene.bench.effort().spent == before_spray + 2, "2 points: " + scene.ui.log.text)
+	check(scene.bench.evaluate() == "fixed", "the cassette port has contact again")
+	scene._put_tools_away()
+	check(scene.clean_tool == "", "Escape puts the can back")
+	scene._load_case("061_sid_in_a_socket")
+	check(scene.bench.is_socketed("U9") and scene.footprint_nodes["U9"].socket.visible, "this SID came in a socket")
+	scene._on_clean_contacts("U9")
+	check(scene.bench.evaluate() == "fixed", "the socket is clean")
+	scene._update_camera()
+
 	# The serial and cassette ports have their own symptoms.
 	scene._load_case("047_wobbly_socket")
 	scene.ui.power.button_pressed = true

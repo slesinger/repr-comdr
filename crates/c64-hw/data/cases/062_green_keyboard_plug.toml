@@ -1,0 +1,28 @@
+id = "062_green_keyboard_plug"
+board = "250469"
+title = "The right side is gone"
+customer = "The keyboard was unplugged for years and lay in the garage next to the computer. Now it's back in, and the slash, the equals sign, the semicolon, the star, HOME and the right SHIFT don't work."
+difficulty = 2
+# Oxide on the COL6 pin of the keyboard connector.
+faults = [ { kind = "dirty_contact", component = "CN1", pin = 14 } ]
+background = """
+The dead keys are one column of the matrix, PA6, and they all go through pin
+14 of the keyboard connector CN1. When a whole row or column fails, it is
+either the CIA or the connection between the keyboard and the board, never
+eight worn keys at once. The magnifier shows the dark pin. Made up for the
+game after the usual advice for whole rows of dead keys.
+"""
+sources = [
+  "https://www.commodore.ca/manuals/funet/cbm/documents/repair/keyboard.txt (a whole row dead: CIA or a bad connection between keyboard and board)",
+  "https://blog.retroleum.co.uk/electronics-articles/commodore-64-breadbin-common-faults/ (bad keyboard cable or connector gives regular patterns)",
+]
+
+# What Petr says when the player calls him, in the order of the repair (see hints.rs).
+[[hints]]
+to = "CN1"
+done = ["Magnify CN1", "CN1 pin 14"]
+say = "Look the keys up in the matrix: all of them are on one line, PA6. So not the keys. Take the magnifier to the keyboard connector, CN1."
+
+[[hints]]
+to = "CN1"
+say = "Pin 14 is dark with oxide. Contact cleaner on CN1, no new parts."

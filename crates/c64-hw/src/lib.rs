@@ -109,6 +109,11 @@ pub mod builtin {
         include_str!("../data/cases/058_both_rams_and_more.toml"),
         include_str!("../data/cases/059_the_brick_did_it.toml"),
         include_str!("../data/cases/060_botched_sockets.toml"),
+        include_str!("../data/cases/061_sid_in_a_socket.toml"),
+        include_str!("../data/cases/062_green_keyboard_plug.toml"),
+        include_str!("../data/cases/063_tape_wont_turn.toml"),
+        include_str!("../data/cases/064_half_a_plug.toml"),
+        include_str!("../data/cases/065_barn_find.toml"),
     ];
 
     pub fn board(id: &str) -> Option<Board> {

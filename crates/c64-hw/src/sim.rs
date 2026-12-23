@@ -246,7 +246,7 @@ pub struct Simulation {
 }
 
 /// How a part goes back into the board.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Install {
     /// A known good part instead of the one that came out.
     pub new_part: bool,
@@ -282,6 +282,12 @@ impl Simulation {
             verdict: None,
             drive: None,
         }
+    }
+
+    /// These chips sit in sockets (somebody's earlier work, or the factory's).
+    pub fn with_sockets(mut self, designators: &[String]) -> Self {
+        self.socketed.extend(designators.iter().cloned());
+        self
     }
 
     pub fn board(&self) -> &Board {
@@ -338,7 +344,10 @@ impl Simulation {
     pub fn settle(&mut self) {
         // The original KERNAL's RAM test takes longer than ours.
         let slow = if self.firmware.has_basic() { 2 } else { 1 };
-        let held = self.reset_cycles().unwrap_or(0).saturating_sub(self.on_cycles);
+        let held = self
+            .reset_cycles()
+            .unwrap_or(0)
+            .saturating_sub(self.on_cycles);
         self.run(held + slow * BOOT_FRAMES * crate::machine::CYCLES_PER_FRAME);
     }
 
@@ -390,8 +399,16 @@ impl Simulation {
             return false;
         }
         let cut = |name: String| {
+            // At the keyboard's own plug, or in the socket on the board.
             kb.pin_named(&name)
                 .is_some_and(|p| self.has_cold_joint(d, p.number))
+                || self
+                    .board
+                    .components_of(ComponentKind::Connector)
+                    .any(|cn| {
+                        cn.pin_named(&name)
+                            .is_some_and(|p| self.has_cold_joint(&cn.designator, p.number))
+                    })
         };
         !cut(format!("COL{column}"))
             && !cut(format!("ROW{row}"))
@@ -411,6 +428,46 @@ impl Simulation {
         self.faults.retain(|f| !matches!(f, Fault::DeadKey { .. }));
         self.events.push("keyboard contacts cleaned".into());
         Ok(before - self.faults.len())
+    }
+
+    /// Spray contact cleaner on the contacts of a connector or into a chip's
+    /// socket and work it in (machine off). Says how many contacts were bad.
+    pub fn clean_contacts(&mut self, designator: &str) -> Result<usize, String> {
+        let Some(c) = self.board.component(designator) else {
+            return Err(format!("no component {designator}"));
+        };
+        if c.kind == ComponentKind::Keyboard {
+            return Err("open the keyboard to clean the contacts under its keys".into());
+        }
+        let contacts = matches!(c.kind, ComponentKind::Connector | ComponentKind::Switch)
+            || self.is_socketed(designator);
+        if !contacts {
+            return Err(format!(
+                "{designator} is soldered in: no contacts to clean there"
+            ));
+        }
+        if self.powered {
+            return Err("switch the machine off before spraying contact cleaner".into());
+        }
+        let before = self.faults.len();
+        self.faults
+            .retain(|f| f.component() != designator || !matches!(f, Fault::DirtyContact { .. }));
+        self.events
+            .push(format!("contacts of {designator} cleaned"));
+        Ok(before - self.faults.len())
+    }
+
+    /// How many of the connector contacts on `net` do not reach the board,
+    /// and how many there are.
+    fn lost_contacts(&self, net: &str) -> (usize, usize) {
+        let mut out = (0, 0);
+        for c in self.board.components_of(ComponentKind::Connector) {
+            for p in c.pins.iter().filter(|p| p.net == net) {
+                out.1 += 1;
+                out.0 += usize::from(self.has_cold_joint(&c.designator, p.number));
+            }
+        }
+        out
     }
 
     /// Hold or let go of the RESTORE key.
@@ -834,7 +891,9 @@ impl Simulation {
         self.faults
             .iter()
             .filter_map(|f| match f {
-                Fault::ColdJoint { component, pin } | Fault::OpenTrace { component, pin }
+                Fault::ColdJoint { component, pin }
+                | Fault::DirtyContact { component, pin }
+                | Fault::OpenTrace { component, pin }
                     if *component == c.designator =>
                 {
                     c.pin(*pin).and_then(|p| bit(&p.net))
@@ -861,9 +920,9 @@ impl Simulation {
                 } => (component, pin, level),
                 // A data leg off its pad: the bit is never driven or seen;
                 // NMOS inputs and the bus read it as 1.
-                Fault::ColdJoint { component, pin } | Fault::OpenTrace { component, pin } => {
-                    (component, pin, &PinLevel::High)
-                }
+                Fault::ColdJoint { component, pin }
+                | Fault::DirtyContact { component, pin }
+                | Fault::OpenTrace { component, pin } => (component, pin, &PinLevel::High),
                 _ => continue,
             };
             if *component != c.designator {
@@ -945,10 +1004,13 @@ impl Simulation {
             self.events.push(format!("socket fitted for {designator}"));
         }
         self.removed.remove(designator);
-        if !was_socketed && !plugged {
-            // Every leg gets fresh solder.
-            self.faults
-                .retain(|f| f.component() != designator || !matches!(f, Fault::ColdJoint { .. }));
+        if !plugged {
+            // Every leg gets fresh solder, or plugging in wipes the contacts.
+            self.faults.retain(|f| {
+                f.component() != designator
+                    || !(matches!(f, Fault::DirtyContact { .. })
+                        || !was_socketed && matches!(f, Fault::ColdJoint { .. }))
+            });
         }
         if how.new_part {
             self.faults
@@ -975,7 +1037,9 @@ impl Simulation {
             return Err(format!("{designator} is still in the board"));
         }
         let own = self.faults.iter().filter(|f| {
-            f.component() == designator && !f.in_board() && !matches!(f, Fault::ColdJoint { .. })
+            f.component() == designator
+                && !f.in_board()
+                && !matches!(f, Fault::ColdJoint { .. } | Fault::DirtyContact { .. })
         });
         let mut other = Simulation::new(self.board.clone(), own.cloned().collect());
         other.set_power(true);
@@ -1050,7 +1114,10 @@ impl Simulation {
             self.has_fault(&c.designator, |f| {
                 matches!(
                     f,
-                    Fault::StuckPin { .. } | Fault::ColdJoint { .. } | Fault::OpenTrace { .. }
+                    Fault::StuckPin { .. }
+                        | Fault::ColdJoint { .. }
+                        | Fault::DirtyContact { .. }
+                        | Fault::OpenTrace { .. }
                 )
             })
         })
@@ -1244,6 +1311,21 @@ impl Simulation {
                     (false, _, _) => net.typical(),
                 };
                 v.insert(net.name.clone(), volts);
+            }
+        }
+        // Through the power connector: both ends of the 9 V winding are
+        // needed, of the two +5 V contacts one is enough.
+        for psu in self.board.components_of(ComponentKind::PowerSupply) {
+            for p in &psu.pins {
+                let (lost, all) = self.lost_contacts(&p.net);
+                let cut = match self.board.net(&p.net).map(|n| n.kind) {
+                    Some(NetKind::Ac) => lost > 0,
+                    Some(NetKind::Dc) => all > 0 && lost == all,
+                    _ => false,
+                };
+                if cut {
+                    v.insert(p.net.clone(), 0.0);
+                }
             }
         }
         // Power chain parts, in dependency order: iterate to a fixpoint
@@ -1505,7 +1587,10 @@ impl Simulation {
                     });
                 }
             }
-            if let Fault::ColdJoint { pin: n, .. } | Fault::OpenTrace { pin: n, .. } = f {
+            if let Fault::ColdJoint { pin: n, .. }
+            | Fault::DirtyContact { pin: n, .. }
+            | Fault::OpenTrace { pin: n, .. } = f
+            {
                 if *n == pin.number {
                     return Some(LogicLevel::Floating);
                 }
@@ -1713,6 +1798,10 @@ impl Simulation {
         if volts(out) > 1.0 {
             return TapeMotor::AlwaysOn;
         }
+        let (lost, all) = self.lost_contacts(out);
+        if all > 0 && lost == all {
+            return TapeMotor::Dead;
+        }
         let net = |n: &str| driver.pin_named(n).map_or("", |p| p.net.as_str());
         let reference = self
             .board
@@ -1876,7 +1965,12 @@ impl Simulation {
         let p = c
             .pin(pin)
             .ok_or_else(|| MeasureError::NoSuchPin(designator.to_string(), pin))?;
-        if self.has_cold_joint(designator, pin) {
+        // On a connector the probe touches the board's side of a dirty contact.
+        let off_net = self.faults.iter().any(|f| {
+            f.cuts(designator, pin)
+                && !(c.kind == ComponentKind::Connector && matches!(f, Fault::DirtyContact { .. }))
+        });
+        if off_net {
             return Ok(cold_node(designator, pin));
         }
         Ok(p.net.clone())
@@ -1903,8 +1997,10 @@ impl Simulation {
         if self.is_removed(designator) {
             return Err(format!("{designator} is out of the board"));
         }
-        let was = self.has_cold_joint(designator, pin);
-        self.faults.retain(|f| !f.cuts(designator, pin));
+        // Not past a dirty contact: that one lies outside the solder joint.
+        let mends = |f: &Fault| f.cuts(designator, pin) && !matches!(f, Fault::DirtyContact { .. });
+        let was = self.faults.iter().any(mends);
+        self.faults.retain(|f| !mends(f));
         self.events
             .push(format!("wire bridge on {designator} pin {pin}"));
         Ok(was)

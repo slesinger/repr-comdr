@@ -1,0 +1,35 @@
+id = "061_sid_in_a_socket"
+board = "250469"
+title = "Quiet after ten years in a box"
+customer = "I had the sound chip put in a socket long ago so that I could swap it. It sat in the cellar for ten years. The picture is fine, but there is no sound at all."
+difficulty = 2
+# Oxide in the SID's socket on its chip select, the SID is good.
+faults = [ { kind = "dirty_contact", component = "U9", pin = 8 } ]
+sockets = ["U9"]
+background = """
+The SID never hears that it is being talked to: its chip select, pin 8, has no
+contact in the socket. The signal is there on the board and missing on the leg
+of the chip. In old machines the legs and the springs of a socket oxidise.
+Contact cleaner helps, and so does pulling the chip out and putting it back,
+which wipes the contacts. Try that before you order a new SID. Which pin it is
+was made up for the game.
+"""
+sources = [
+  "https://www.ifixit.com/Wiki/Commodore_64_Troubleshooting (oxidized sockets: remove and re-seat the chips)",
+  "https://retrotechwiki.com/Commodore_64C_General_Maintenance (reseating a socketed chip wipes its contacts)",
+]
+
+# What Petr says when the player calls him, in the order of the repair (see hints.rs).
+[[hints]]
+to = "U9"
+done = ["U9 pin 28", "U9 pin 27"]
+say = "A SID in a socket, and years in a cellar. Does it get its 9 V? Measure U9 pin 28."
+
+[[hints]]
+to = "U9"
+done = ["U9 pin 8", "Magnify U9"]
+say = "It has power and still does nothing. Is anybody calling it? Put the logic probe on its chip select, U9 pin 8."
+
+[[hints]]
+to = "U9"
+say = "Nothing on the leg. That is the socket, not the chip. Spray contact cleaner on U9, or pull it out and plug it back in."

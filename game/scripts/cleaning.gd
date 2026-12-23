@@ -21,6 +21,9 @@ const TOOLS := {
 		"takes": [0.6, 0.35, 0.3], "leaves": [0.0, 0.2, 0.25]},
 	"swab": {"name": "Cotton swabs", "radius": 3.0, "needs_wet": true,
 		"takes": [0.7, 0.6, 0.6], "leaves": [0.0, 0.0, 0.0]},
+	# For connectors and sockets (#146); it works on the part under it.
+	"contact": {"name": "Contact cleaner", "radius": 6.0, "needs_wet": false,
+		"takes": [0.4, 0.2, 0.0], "leaves": [0.3, 0.5, 1.0]},
 }
 
 var size_mm: Vector2
@@ -154,6 +157,11 @@ static func model(tool: String) -> Node3D:
 			_rod(held, 0.0008, 0.0008, 0.0, 0.05, Color(0.6, 0.06, 0.04))  # straw
 			_rod(held, 0.006, 0.006, 0.05, 0.062, Color(0.5, 0.5, 0.5))
 			_rod(held, 0.021, 0.021, 0.064, 0.18, Color(0.05, 0.16, 0.42))
+		"contact":
+			held.position.y = 0.02
+			_rod(held, 0.0008, 0.0008, 0.0, 0.05, Color(0.6, 0.06, 0.04))  # straw
+			_rod(held, 0.005, 0.005, 0.05, 0.062, Color(0.75, 0.75, 0.72))
+			_rod(held, 0.016, 0.016, 0.064, 0.15, Color(0.75, 0.6, 0.05))
 		"alcohol":
 			held.position.y = 0.035
 			_rod(held, 0.003, 0.006, 0.0, 0.012, Color(0.5, 0.5, 0.5))
@@ -179,7 +187,7 @@ static func model(tool: String) -> Node3D:
 			_rod(held, 0.0015, 0.0024, 0.0, 0.005, Color(0.58, 0.58, 0.56))
 			_rod(held, 0.0024, 0.0011, 0.005, 0.013, Color(0.58, 0.58, 0.56))
 			_rod(held, 0.0011, 0.0011, 0.013, 0.07, Color(0.12, 0.3, 0.5))
-	if tool == "air" or tool == "alcohol":
+	if tool in ["air", "alcohol", "contact"]:
 		root.add_child(_mist(held, tool))
 	return root
 

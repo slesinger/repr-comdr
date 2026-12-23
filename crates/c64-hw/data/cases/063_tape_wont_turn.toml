@@ -1,0 +1,31 @@
+id = "063_tape_wont_turn"
+board = "250469"
+title = "The tape stands still"
+customer = "My datasette doesn't move. The button stays down, but nothing turns. In my friend's C64 it works. The rest of the computer is fine."
+difficulty = 1
+# Both motor contacts of the cassette port are oxidised.
+faults = [
+  { kind = "dirty_contact", component = "CN3", pin = 3 },
+  { kind = "dirty_contact", component = "CN3", pin = 9 },
+]
+background = """
+The cassette port is nothing but copper on the edge of the board. The motor
+gets its 6 V through contacts 3 and C, one above the other. Both are covered
+with oxide, so the driver Q1 is ready and the voltage never gets to the plug.
+Edge connectors are cleaned with alcohol or contact cleaner, not with an
+abrasive eraser: that wears through the thin gold. The story is made up.
+"""
+sources = [
+  "https://retrotechwiki.com/Commodore_64C_General_Maintenance (clean the cassette edge connector; no abrasive erasers)",
+  "https://www.zimmers.net/anonftp/pub/cbm/schematics/computers/c64/250469-rev.B-left-corrected2.gif (cassette port CN3, motor on contacts 3 and C)",
+]
+
+# What Petr says when the player calls him, in the order of the repair (see hints.rs).
+[[hints]]
+to = "CN3"
+done = ["Magnify CN3", "CN3 pin 3", "CN3 pin 9"]
+say = "The datasette is good, he tried it elsewhere. Look at the place where it plugs in: the magnifier on CN3."
+
+[[hints]]
+to = "CN3"
+say = "Dark contacts, 3 and C, that is the motor. Contact cleaner on CN3 and try again."
