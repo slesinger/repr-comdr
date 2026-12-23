@@ -21,6 +21,16 @@ nasazení → Redeploy*. Druhý krok jde zautomatizovat: ve Vercelu *Settings �
 Deploy Hooks* vytvoř hook pro větev `master` a jeho adresu ulož tady na GitHubu do
 *Settings → Secrets and variables → Actions* jako `VERCEL_DEPLOY_HOOK`.
 
+**Heslo:** hra na webu je za heslem, zbytek `hondani.com` je veřejný. Hlídá ho
+`middleware.js` v repozitáři `doom`, prohlížeč se zeptá sám a na jméně nezáleží.
+Heslo je ve Vercelu v *Settings → Environment Variables* jako
+`REPR_COMDR_PASSWORD` (prostředí Production). Po změně je potřeba *Redeploy*. Bez
+nastaveného hesla se hra nespustí nikomu (chyba 503). Vestavěné *Password
+Protection* Vercelu by zamklo celý web a je jen v placeném tarifu.
+
+Heslo chrání jen tuto adresu. Dokud je repozitář hry veřejný, jde sestavená hra
+stáhnout z větve `web-dist`.
+
 HTTPS, typ `.wasm` i `Cache-Control` nastavuje Vercel sám. Zbytek návodu je pro
 jiný hosting, platí z něj ale i kontrola v části 4 a poznámky o ROM.
 
@@ -113,6 +123,8 @@ location /repr-comdr/ {
 Pak `sudo nginx -t && sudo systemctl reload nginx`.
 
 ## 4. Zkontrolovat
+
+Na hondani.com přidej ke každému `curl` přepínač `-u x:HESLO`, bez něj vrátí 401.
 
 ```
 curl -sI https://hondani.com/repr-comdr/                   # 200
