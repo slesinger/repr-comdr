@@ -5,7 +5,7 @@ extends RefCounted
 
 const TABLE := Rect2(-0.7, -0.45, 1.4, 0.9)
 const SECTION := "workspace"
-const FIXED := ["tv", "drive", "datasette", "PSU"]  # these stay at home, like the computer
+const FIXED := ["tv", "drive", "datasette", "PSU", "lamp"]  # these stay at home, like the computer
 
 var places := {}  # item -> Vector2; an item that is not here lies at home
 var had_fixed := false  # the file had places of FIXED things: from when they could move

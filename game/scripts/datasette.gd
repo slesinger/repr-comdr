@@ -90,7 +90,7 @@ static func lay_cable(root: Node3D, port: Variant) -> void:
 		cable.remove_child(c)
 		c.queue_free()
 	var from := Vector3(0.07, 0.02, -SIZE.z / 2.0)
-	var plug := Transform3D(Basis(Vector3.UP, -1.3), Vector3(0.135, 0.007, -0.05))
+	var plug := Transform3D(Basis(Vector3.UP, -1.3), Vector3(-0.02, 0.007, -0.115))  # behind it
 	if port != null:
 		plug = root.transform.affine_inverse() * port
 	var node := Node3D.new()

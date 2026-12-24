@@ -1180,6 +1180,8 @@ func _initialize() -> void:
 	check(scene.bench.drive_state().status.begins_with("73"), scene.bench.drive_state().status)
 	_datasette_tests(scene)
 	await _bench_tests(scene)
+	await _workshop_tests(scene)
+	await _window_tests(scene)
 	scene._load_case("001_dead_pla")
 	check(not scene.bench.drive_state().connected and not green.emission_enabled, "a new job starts unplugged")
 	st.set_path("disk", save.call("test_disk.d64", fake_basic))
@@ -1484,6 +1486,8 @@ func _workspace_tests(scene: Node) -> void:
 	await physics_frame
 	await physics_frame
 	scene.camera.fov = 50
+	scene.workspace.places["mug"] = Vector2(-0.3, 0.38)  # out of the way
+	scene._lay_out()
 	var meter_from: Vector2 = screen.call(rest.x, 0.05, rest.z)
 	_drag(scene, meter_from, meter_from + Vector2(0, -8))
 	check(meter.position.z < rest.z - 0.02 and scene.cam_target == view, "meter dragged with the mouse: %s" % meter.position)
@@ -1851,6 +1855,94 @@ func _bench_tests(scene: Node) -> void:
 	check(key.call(KEY_UP, false) and key.call(KEY_KP_0, false) and stick.get_node("Stick").rotation == Vector3.ZERO, "let go")
 	scene._load_case("001_dead_pla")
 	check(scene.joystick_in == "", "a new job starts without the joystick")
+
+
+## #153, #155: the room is scenery that never gets in the way.
+func _workshop_tests(scene: Node) -> void:
+	var shop: Node3D = scene.workshop
+	check(shop.find_children("*", "CollisionObject3D", true, false).is_empty(), "nothing in the room catches the mouse")
+	check(shop.pieces.keys() == ["Shelves", "Cabinet", "WallShelves"], "furniture: %s" % [shop.pieces.keys()])
+	var on_wall := func(n: String) -> Rect2:
+		var b: AABB = shop._bounds[n]
+		return Rect2(b.position.x, b.position.y, b.size.x, b.size.y)
+	check(on_wall.call("Shelves").end.x < -0.7 and on_wall.call("Cabinet").position.x > 0.7, "beside the table, left and right")
+	for place: Rect2 in shop.POSTER_SPOTS:
+		check(shop.pieces.keys().all(func(n: String) -> bool: return not on_wall.call(n).intersects(place)), "room for a poster at %s" % place)
+	shop.look_from(Vector3(0, 0.8, 0.6), Vector3(0, 0.05, 0))
+	check(shop.pieces.values().all(func(n: Node3D) -> bool: return n.visible) and shop._beam.visible, "all of it seen from the front")
+	shop.look_from(Vector3(0, 0.7, -1.3), Vector3(0, 0.05, 0))
+	check(not shop.pieces.WallShelves.visible and shop.pieces.Shelves.visible, "from behind the wall its shelves step aside")
+	shop.look_from(shop.LAMP_HEAD + Vector3(0, 0.3, 0), shop.LAMP_HEAD - Vector3(0, 0.5, 0))
+	check(not shop._beam.visible and shop.spot.is_visible_in_tree(), "the lamp steps aside and still shines")
+	scene._update_camera()
+
+	var deck: Rect2 = scene._item_rect("datasette", Vector2(scene.DECK_POS.x, scene.DECK_POS.z))
+	var drive: Rect2 = scene._item_rect("drive", Vector2(scene.DRIVE_POS.x, scene.DRIVE_POS.z))
+	check(deck.end.x < drive.position.x and deck.position.y < drive.end.y and deck.end.y > drive.position.y
+		and scene.Workspace.TABLE.encloses(deck), "the datasette stands left of the drive: %s" % deck)
+	for name: String in scene.TABLE_THINGS:
+		var at: Vector3 = scene.TABLE_THINGS[name][0]
+		var r: Rect2 = scene._item_rect(name, Vector2(at.x, at.z))
+		check(scene._item_of({"instrument": name}) == name and scene.Workspace.TABLE.encloses(r)
+			and not scene._taken(name).any(func(t: Rect2) -> bool: return t.intersects(r)), "%s has its own place: %s" % [name, r])
+	scene.workspace.places["meter"] = Vector2(scene.DECK_POS.x, scene.DECK_POS.z)
+	scene._clear_fixed_spots()
+	check(not scene.workspace.places.has("meter"), "what lay where the datasette stands now goes home")
+	await physics_frame
+
+
+## #154, #157: windows with a focus, and who gets the keys.
+func _window_tests(scene: Node) -> void:
+	var key := func(code: int, down := true) -> void:
+		var e := InputEventKey.new()
+		e.keycode = code
+		e.physical_keycode = code
+		e.pressed = down
+		root.push_input(e)
+	var framed := func(w: Control) -> bool: return w.get_theme_stylebox("panel").border_color == scene.ACCENT
+	scene._load_case("004_char_rom")
+	scene._put_tools_away()
+	scene._show_screen_panel(false)
+	scene.ui.power.button_pressed = true
+	var tv: Control = scene.ui.screen_panel
+	check(tv.visible and not scene._typing() and not framed.call(tv), "opened by the power switch: the keys stay with the game")
+	scene._focus_at(tv.get_global_rect().get_center())
+	check(scene.focused_window == tv and framed.call(tv) and scene._typing() and scene.ui.typing_note.visible, "a click on the TV SCREEN: typing")
+	key.call(KEY_A)
+	check(scene._keys_down.has(KEY_A), "A goes to the C64")
+	key.call(KEY_A, false)
+	scene._on_scope()
+	check(scene.focused_window == scene.ui.scope_panel and framed.call(scene.ui.scope_panel) and not framed.call(tv) and not scene._typing(),
+		"a window that opens has the focus, one at a time")
+	scene.ui.scope_panel.visible = false
+	check(scene.focused_window == null, "a closed window has none")
+	scene._focus_window(tv)
+	key.call(KEY_ESCAPE)
+	check(scene.focused_window == null and tv.visible and not scene._typing(), "Escape: out of the window, which stays")
+	scene._focus_window(tv)
+	scene._use_instrument("joystick")
+	check(scene.joystick_held and scene.joystick_in == "CN8" and not scene._typing() and scene.instruments.joystick.get_node("Held").visible,
+		"a click takes the joystick in hand and plugs it in")
+	var stick: Node3D = scene.instruments.joystick.get_node("Stick")
+	for pair: Array in [[KEY_W, Vector3(-1, 0, 0)], [KEY_S, Vector3(1, 0, 0)], [KEY_A, Vector3(0, 0, 1)], [KEY_D, Vector3(0, 0, -1)],
+			[KEY_UP, Vector3(-1, 0, 0)], [KEY_LEFT, Vector3(0, 0, 1)]]:
+		key.call(pair[0])
+		check(stick.rotation.sign() == pair[1], "%s moves the stick" % OS.get_keycode_string(pair[0]))
+		key.call(pair[0], false)
+	var up: float = scene.instruments.joystick.get_node("FireL").position.y
+	key.call(KEY_SPACE)
+	check(scene.instruments.joystick.get_node("FireL").position.y < up, "the space bar fires")
+	key.call(KEY_ESCAPE)
+	check(not scene.joystick_held and scene._stick_held.is_empty() and scene.joystick_in == "CN8", "Escape lets go of it, it stays plugged in")
+	key.call(KEY_SPACE, false)
+	scene._use_instrument("joystick")
+	scene._select("KB1")
+	check(not scene.joystick_held and scene._typing(), "the keyboard takes the keys back")
+	scene._select("")
+	scene.ui.screen_close.pressed.emit()
+	check(not tv.visible and not scene.ui.screen_toggle.button_pressed, "the TV SCREEN has a close button")
+	scene._load_case("001_dead_pla")
+	await physics_frame
 
 
 ## The 1530 (#139): the plug, PLAY, the turning tape, the player's own .tap.
