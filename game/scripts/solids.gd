@@ -32,11 +32,11 @@ static func material(kind: String) -> StandardMaterial3D:
 	m.roughness = 0.85
 	match kind:
 		"wood":
-			m.albedo_texture = load("res://textures/room/oak.jpg")
+			m.albedo_texture = _picture("res://textures/room/oak.jpg")
 			m.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
 			m.roughness = 0.6
 		"plaster":
-			m.albedo_texture = load("res://textures/room/plaster.png")
+			m.albedo_texture = _picture("res://textures/room/plaster.png")
 		"gloss":
 			m.roughness = 0.35
 		"metal":
@@ -51,6 +51,19 @@ static func material(kind: String) -> StandardMaterial3D:
 			m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	_materials[kind] = m
 	return m
+
+
+## Straight from the file, not from Godot's import cache (the .import files say
+## "keep"): a game started right after `git pull` has its textures too.
+static func _picture(path: String) -> ImageTexture:
+	var bytes := FileAccess.get_file_as_bytes(path)
+	var image := Image.new()
+	var problem := image.load_jpg_from_buffer(bytes) if path.ends_with(".jpg") else image.load_png_from_buffer(bytes)
+	if problem != OK:
+		push_error("cannot read %s: %s" % [path, error_string(problem)])
+		return null
+	image.generate_mipmaps()
+	return ImageTexture.create_from_image(image)
 
 
 ## Any mesh of one surface.
