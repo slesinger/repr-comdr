@@ -135,6 +135,16 @@ func _ready() -> void:
 	elif ids.size() > 0:
 		_load_case(ids[0])
 		_clear_fixed_spots()
+	if OS.has_feature("web"):
+		_show_in_page()
+
+
+## The web page covers the game while it loads (web/shell.html). Uncover it once
+## the first pictures are drawn, which takes long: shaders get compiled.
+func _show_in_page() -> void:
+	for i in 3:
+		await RenderingServer.frame_post_draw
+	JavaScriptBridge.eval("window.reprComdrReady && window.reprComdrReady()", true)
 
 
 # ---------------------------------------------------------------- sound ----

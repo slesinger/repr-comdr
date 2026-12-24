@@ -1,0 +1,270 @@
+<!DOCTYPE html>
+<!-- The page around the web version, used by the Web preset instead of Godot's
+own: it shows the real progress of the whole download and stays until the first
+picture of the game. scripts/package.sh fills in DOWNLOADS. -->
+<html lang="en">
+	<head>
+		<meta charset="utf-8">
+		<meta name="viewport" content="width=device-width, user-scalable=no, initial-scale=1.0">
+		<title>$GODOT_PROJECT_NAME</title>
+		<style>
+html, body, #canvas {
+	margin: 0;
+	padding: 0;
+	border: 0;
+}
+
+body {
+	color: #e0dccf;
+	background-color: #1d1b1a;
+	font-family: 'Noto Sans', 'Droid Sans', Arial, sans-serif;
+	overflow: hidden;
+	touch-action: none;
+}
+
+#canvas {
+	display: block;
+}
+
+#canvas:focus {
+	outline: none;
+}
+
+#status {
+	position: absolute;
+	inset: 0;
+	background-color: #1d1b1a;
+	display: flex;
+	flex-direction: column;
+	justify-content: center;
+	align-items: center;
+	gap: 1rem;
+	padding: 1rem;
+	text-align: center;
+}
+
+#status h1 {
+	color: #cc8040;
+	font-size: 2.5rem;
+	margin: 0;
+}
+
+#bar {
+	background-color: #35312e;
+	border-radius: 0.5rem;
+	height: 1rem;
+	overflow: hidden;
+	position: relative;
+	width: min(28rem, 80vw);
+}
+
+#fill {
+	background-color: #cc8040;
+	height: 100%;
+	transform: scaleX(0);
+	transform-origin: left;
+}
+
+/* Only transform moves: the browser goes on with it while the starting game
+keeps the page busy. */
+#bar.busy #fill {
+	animation: slide 1.4s linear infinite;
+	width: 30%;
+}
+
+@keyframes slide {
+	from { transform: translateX(-100%); }
+	to { transform: translateX(334%); }
+}
+
+#text {
+	font-variant-numeric: tabular-nums;
+	line-height: 1.4;
+	max-width: 40rem;
+	min-height: 3em;
+	white-space: pre-line;
+}
+
+#again {
+	background-color: #cc8040;
+	border: 0;
+	border-radius: 0.5rem;
+	color: #1d1b1a;
+	cursor: pointer;
+	font: inherit;
+	padding: 0.5rem 1.5rem;
+}
+
+[hidden] {
+	display: none !important;
+}
+		</style>
+		$GODOT_HEAD_INCLUDE
+	</head>
+	<body>
+		<canvas id="canvas">
+			Your browser does not support the canvas tag.
+		</canvas>
+
+		<div id="status">
+			<h1>$GODOT_PROJECT_NAME</h1>
+			<div id="bar" role="progressbar" aria-label="Loading"><div id="fill"></div></div>
+			<div id="text" role="status"><noscript>The game needs JavaScript.</noscript></div>
+			<button id="again" hidden>Load again</button>
+		</div>
+
+		<script src="$GODOT_URL"></script>
+		<script>
+const GODOT_CONFIG = $GODOT_CONFIG;
+const GODOT_THREADS_ENABLED = $GODOT_THREADS_ENABLED;
+// File: [its size, the size of its .gz]. Without the table the game still loads.
+const DOWNLOADS = {/*DOWNLOADS*/};
+
+(function () {
+	const status = document.getElementById('status');
+	const bar = document.getElementById('bar');
+	const fill = document.getElementById('fill');
+	const text = document.getElementById('text');
+	const again = document.getElementById('again');
+	const MB = 1024 * 1024;
+	const TRIES = 4;
+	let failed = false;
+
+	again.onclick = () => window.location.reload();
+
+	function fail(message) {
+		failed = true;
+		bar.hidden = true;
+		text.textContent = message;
+		again.hidden = false;
+		status.hidden = false;
+	}
+
+	// ---- Downloads: all files at once, packed, with one common progress.
+
+	const plainFetch = window.fetch.bind(window);
+	const packed = typeof DecompressionStream !== 'undefined';
+	const names = Object.keys(DOWNLOADS);
+	const loaded = {};
+	const files = {};
+	const size = (name) => DOWNLOADS[name][packed ? 1 : 0];
+	const total = names.reduce((sum, name) => sum + size(name), 0);
+
+	function showProgress() {
+		const sum = names.reduce((all, name) => all + Math.min(loaded[name], size(name)), 0);
+		if (failed || sum >= total) {
+			return;
+		}
+		fill.style.transform = `scaleX(${sum / total})`;
+		bar.setAttribute('aria-valuenow', Math.floor(100 * sum / total));
+		text.textContent = `Downloading: ${(sum / MB).toFixed(1)} of ${(total / MB).toFixed(1)} MB`;
+	}
+
+	function showStart() {
+		if (failed) {
+			return;
+		}
+		bar.removeAttribute('aria-valuenow');
+		bar.classList.add('busy');
+		fill.style.transform = '';
+		text.textContent = 'Starting the game.\nThis can take a while, the page may not respond for a moment.';
+	}
+
+	async function download(name) {
+		loaded[name] = 0;
+		const response = await plainFetch(packed ? `${name}.gz` : name);
+		if (!response.ok) {
+			throw new Error(`${name}: ${response.status}`);
+		}
+		const reader = response.body.getReader();
+		let stream = new ReadableStream({
+			async pull(controller) {
+				const { done, value } = await reader.read();
+				if (done) {
+					controller.close();
+					return;
+				}
+				loaded[name] += value.length;
+				showProgress();
+				controller.enqueue(value);
+			},
+		});
+		if (packed) {
+			stream = stream.pipeThrough(new DecompressionStream('gzip'));
+		}
+		const blob = await new Response(stream).blob();
+		if (blob.size !== DOWNLOADS[name][0]) {
+			throw new Error(`${name}: incomplete`);
+		}
+		return blob;
+	}
+
+	async function downloadWithRetries(name) {
+		for (let i = 1; ; i++) {
+			try {
+				return await download(name);
+			} catch (err) {
+				console.warn(err);
+				if (i === TRIES) {
+					throw err;
+				}
+				await new Promise((resolve) => {
+					setTimeout(resolve, 1000 * i);
+				});
+			}
+		}
+	}
+
+	// The engine asks for its files by itself; it gets what is already on the way.
+	window.fetch = function (what, options) {
+		const url = new URL(typeof what === 'string' ? what : what.url || what, document.baseURI);
+		const name = url.pathname.split('/').pop();
+		if (!(name in files)) {
+			return plainFetch(what, options);
+		}
+		const type = name.endsWith('.wasm') ? 'application/wasm' : 'application/octet-stream';
+		const file = files[name];
+		delete files[name]; // once is enough, let the memory go
+		return file.then((blob) => new Response(blob, { headers: { 'content-type': type } }));
+	};
+
+	// ---- Start
+
+	let done = false;
+
+	function showGame() {
+		if (!done && !failed) {
+			done = true;
+			status.hidden = true;
+		}
+	}
+
+	// main.gd calls this when the first pictures are drawn.
+	window.reprComdrReady = showGame;
+
+	document.getElementById('canvas').addEventListener('webglcontextlost', () => {
+		fail('The browser took the graphics card away from the game.\nThe job in progress is saved, load the game again.');
+	});
+
+	const missing = Engine.getMissingFeatures({ threads: GODOT_THREADS_ENABLED });
+	if (missing.length !== 0) {
+		fail(`The game cannot run in this browser, it lacks:\n${missing.join('\n')}`);
+		return;
+	}
+
+	for (const name of names) {
+		loaded[name] = 0;
+		files[name] = downloadWithRetries(name);
+	}
+	const broken = (err) => {
+		console.error(err);
+		fail(`The game did not load.\n${err instanceof Error ? err.message : err}`);
+	};
+	Promise.all(Object.values(files)).then(showStart, broken);
+	new Engine(GODOT_CONFIG).startGame().then(() => {
+		setTimeout(showGame, 20000); // should the game never call
+	}, broken);
+}());
+		</script>
+	</body>
+</html>

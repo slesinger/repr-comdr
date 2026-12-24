@@ -70,7 +70,7 @@ jobs:
         run: |
           unzip -q ./*-web.zip -d unpacked
           cd unpacked/*-web
-          test -s index.html && test -s index.wasm && test -s index.pck
+          test -s index.html && test -s index.wasm && test -s index.pck && test -s index.side.wasm.gz
           git init -q -b web-dist
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
