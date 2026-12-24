@@ -330,13 +330,17 @@ zákazník s náhodným jménem (uloží se s rozdělanou prací), který si bu�
 nebo reklamuje. Zákazník chce počítač vcelku (#151, `_in_pieces`): zapojená
 klávesnice, žádný harness, víko na modulátoru a case. Prach nevadí.
 
-**Joystick (#152, `joystick.gd`):** tvarem podle Competition Pro, rozměry jsou
+**Joystick (#152, #156, `joystick.gd`):** tvarem podle Competition Pro, rozměry jsou
 odhad a logo chybí. Patří do CN9 (port 1) nebo CN8 (port 2) a stahuje linky
-CIA 1 k zemi, takže port 1 jako na skutečném stroji píše do klávesnice. Ovládají
-ho šipky a pravý Ctrl, když se nepíše na C64, a numerická klávesnice vždy.
+CIA 1 k zemi, takže port 1 jako na skutečném stroji píše do klávesnice. Klik ho
+vezme do ruky (#157; nezapojený se zapojí do portu 2, kde ho čeká většina her):
+pak patří WASD, šipky a mezerník jemu, kolem základny svítí rámeček a pohled se klávesami
+neposouvá. Pustí ho Escape nebo klik jinam. Porty nabízí pravé tlačítko. Bez
+držení ho ovládají šipky a pravý Ctrl, když se nepíše na C64, a numerická
+klávesnice vždy.
 
-**Kazetová mechanika 1530 (#139, `tape.rs`, `datasette.gd`):** stojí za
-disketovkou, konektor patří na CN3. Páska je řada pulzů: vlastní `.tap` (verze 0
+**Kazetová mechanika 1530 (#139, `tape.rs`, `datasette.gd`):** stojí vlevo
+od disketovky (#155), konektor patří na CN3. Páska je řada pulzů: vlastní `.tap` (verze 0
 a 1) ze Settings, jinak kazeta s našimi programy, nahraná stejně, jak nahrává
 KERNAL. PLAY stáhne CASS_SENSE, program na portu P5 pustí motor a každý pulz
 udělá hranu na /FLAG u CIA 1. Dekódování je věc KERNALu v počítači, takže LOAD
@@ -415,6 +419,26 @@ hráč (#121). Pravé tlačítko na něm otevře kruhové menu:
 zvětšení 2× a 4× (co se nevejde mezi boční panely, se ořízne a obrazem se dá
 posouvat tažením), hlasitost po 10 % a ztlumení.
 
+Okna a focus (#154): TV SCREEN, osciloskop, multimetr, telefon, díl v ruce
+a Settings jsou okna (`_add_window` v `main.gd`). Focus má naposledy otevřené
+nebo kliknuté: je vpředu, má oranžový rámeček a ostatní mají titulek šedý. Klik do scény
+focus zruší, boční panely ho nemění. Když ho má TV SCREEN, píše klávesnice PC
+na C64. Escape nejdřív ukončí psaní a okno nechá otevřené. TV SCREEN, který
+otevřelo zapnutí stroje, focus nedostane, aby WASD dál posouvaly pohled.
+
+Dílna (#153, `game/scripts/workshop.gd`): dubový stůl, vlevo police, vpravo
+skříň, za stolem zeď s policemi a lampa na svorce. Nepořádek na nábytku staví
+`clutter.gd`; `solids.gd` slévá tvary do jedné sítě na kus nábytku, takže stojí
+jen pár vykreslení. Nic z toho nemá kolizní těleso. Kus nábytku, který se dostane mezi
+kameru a to, na co se dívá, zmizí (`look_from`); lampa přitom svítí dál. Volná
+místa na zdi pro plakáty (#137) jsou v `POSTER_SPOTS`. Hrnek, blok a cín na stole
+jdou posouvat. Dub a omítku kreslí `tools/room_textures.py`.
+
+Světlo: 70 % dává místnost (ambient a dvě světla bez stínů), 30 % lampa se
+stíny, změřeno na šedé kartě na podložce. OpenGL a prohlížeč přičítají světlo se
+stíny v sRGB, proto má lampa pro ně vlastní energii (`LAMP_ENERGY_GL`). Po
+změně světel přeměř oba renderery. Kužel světla je síť s vlastním shaderem.
+
 Zapínání (#110, #122): menu vypínače SW1, konektoru CN7 i zástrčky v něm má „Power on/off“,
 ale jen když je kabel zdroje zapojený, a také zapojení a odpojení zdroje
 (`power_cable.gd`). Klávesnici stejně odpojí a zapojí menu konektoru CN1 (#118). Tlačítko v panelu MACHINE a menu desky kabel neřeší:
@@ -422,7 +446,7 @@ odpojený zdroj při zapnutí samy zapojí (za běžný bod).
 
 Pracovní plocha (#113, `game/scripts/workspace.gd`): levé tažení za věc na
 stole ji posune, jinde posouvá pohled. Deska C64, zdroj, disketová mechanika
-a TV stojí pevně (`FIXED` ve `workspace.gd`), tažení za ně posouvá pohled. Věci se neotáčejí, nepřekrývají se a
+kazetová mechanika, TV a lampa stojí pevně (`FIXED` ve `workspace.gd`), tažení za ně posouvá pohled. Věci se neotáčejí, nepřekrývají se a
 nejdou položit na desku ani na zavřený počítač. Místa se ukládají do
 `user://settings.cfg`, sekce `workspace`; vyjmuté díly se posouvat dají, ale
 neukládají se. „Reset workspace“ v Settings vrátí vše na výchozí místa. Co

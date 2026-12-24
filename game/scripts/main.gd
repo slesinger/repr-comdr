@@ -24,7 +24,7 @@ const CAM_TARGET_HOME := Vector3(-0.09, BOARD_TOP + 0.05, -0.08)
 var cam_target := CAM_TARGET_HOME
 const CAM_PITCH_TOP := -1.5  # steepest view, just short of straight down
 const CAM_DIST_MIN := 0.12
-const CAM_DIST_MAX := 1.5
+const CAM_DIST_MAX := 2.2
 const FOCUS_TIME := 0.35  # seconds for the double-click glide
 var _focus_tween: Tween
 const PAN_KEY_SPEED := 0.6  # fraction of the camera distance per second
@@ -98,6 +98,8 @@ const Keyboard = preload("res://scripts/keyboard.gd")
 const C64Case = preload("res://scripts/c64c_case.gd")
 const Workspace = preload("res://scripts/workspace.gd")
 const PowerCable = preload("res://scripts/power_cable.gd")
+const Workshop = preload("res://scripts/workshop.gd")
+var workshop: Workshop  # the room: table, furniture, lamp
 var case_id := ""  # the loaded case
 var dirt_seed := 0  # rolled for every job that comes in (#145)
 var dirt := {}  # see BoardWear.roll
@@ -186,35 +188,15 @@ func _push_audio() -> int:
 # ---------------------------------------------------------------- scene ----
 
 func _build_environment() -> void:
-	var env := WorldEnvironment.new()
-	var e := Environment.new()
-	e.background_mode = Environment.BG_COLOR
-	e.background_color = Color(0.12, 0.12, 0.14)
-	e.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	e.ambient_light_color = Color(0.5, 0.5, 0.55)
-	e.ambient_light_energy = 0.25
-	env.environment = e
-	add_child(env)
-
-	var sun := DirectionalLight3D.new()
-	sun.rotation_degrees = Vector3(-60, 30, 0)
-	sun.shadow_enabled = true
-	sun.light_energy = 0.7
-	add_child(sun)
-
-	var lamp := OmniLight3D.new()
-	lamp.position = Vector3(-0.2, 0.6, 0.2)
-	lamp.omni_range = 2.0
-	lamp.light_energy = 0.8
-	add_child(lamp)
+	Workshop.room_light(self)
+	workshop = Workshop.new()
+	add_child(workshop)
 
 	camera = Camera3D.new()
 	camera.fov = 50
 	add_child(camera)
 	_update_camera()
 
-	# Workbench table
-	_box(self, Vector3(1.4, 0.04, 0.9), Vector3(0, 0.02, 0), Color(0.45, 0.32, 0.2))
 	# ESD mat under the board
 	_box(self, Vector3(MAT.x, 0.002, MAT.y), Vector3(0, 0.041, 0), Color(0.15, 0.3, 0.45))
 
@@ -685,6 +667,7 @@ func _update_camera() -> void:
 	camera.position = cam_target + dir * cam_dist
 	camera.look_at(cam_target, Vector3.UP)
 	camera.h_offset = _view_center_offset()
+	workshop.look_from(camera.global_position, cam_target)
 
 
 ## Sideways camera shift (camera-local X, metres at the target distance) that
@@ -900,9 +883,13 @@ func _build_ui() -> void:
 	ui.typing_note = _label(notes, "You are typing on the C64. Escape: stop.")
 	ui.typing_note.add_theme_stylebox_override("normal", hsb)
 	ui.typing_note.visible = false
+	ui.stick_note = _label(notes, "The joystick is in your hand: %s. Escape: let go." % JOYSTICK_KEYS)
+	ui.stick_note.add_theme_stylebox_override("normal", hsb)
+	ui.stick_note.visible = false
 	_build_hand_view(layer)
 	ui.settings = RomSettings.new()
 	layer.add_child(ui.settings)
+	_add_window(ui.settings)
 	ui.settings.changed.connect(_on_roms_changed)
 	ui.settings.workspace_reset.connect(_reset_workspace)
 	ui.cart_dialog = CartridgeDialog.new()
@@ -1141,6 +1128,7 @@ func _build_hand_view(layer: CanvasLayer) -> void:
 	hand_root = Node3D.new()
 	vp.add_child(hand_root)
 	panel.visible = false
+	_add_window(panel, ui.hand_title)
 
 
 ## Take a part from the table into the inspection view, or put it back down.
@@ -1484,11 +1472,14 @@ func _show_job(hidden: bool) -> void:
 	_place_deck_cable()
 	_show_deck(0.0)
 	_plug_joystick("")
+	_hold_joystick(false)
 	_select("")
 	_refresh()
 
 
 func _select(d: String) -> void:
+	if d != "":
+		_hold_joystick(false)
 	var old := selected
 	selected = d
 	pin_chosen = false
@@ -1802,7 +1793,9 @@ func _on_power(on: bool) -> void:
 	_screen_seen = ""
 	if on:
 		if not ui.screen_panel.visible:
+			var was := focused_window
 			_show_screen_panel(true)  # #112
+			_focus_window(was)  # opened by itself: the keys stay where they were
 			_screen_by_power = true
 	else:
 		_close_power_screen()
@@ -2090,6 +2083,7 @@ func _build_phone_panel(layer: CanvasLayer) -> void:
 		b.pressed.connect(key[2])
 		keys.add_child(b)
 	ui.phone_panel = panel
+	_add_window(panel)
 
 
 func _contact(page: Control, call: Callable) -> Button:
@@ -2418,13 +2412,23 @@ func _put_tools_away() -> bool:
 
 
 func _input(event: InputEvent) -> void:
-	if not (event is InputEventKey) or event.echo:
+	if event is InputEventMouseButton and event.pressed:
+		_focus_at(event.position)
+		return
+	if not (event is InputEventKey):
+		return
+	if event.echo:
+		if _stick_held.has(event.physical_keycode if event.physical_keycode != 0 else event.keycode):
+			get_viewport().set_input_as_handled()
 		return
 	if ui.has("type_toggle") and _stick_key(event):
 		get_viewport().set_input_as_handled()
 		return
 	if event.pressed and event.keycode == KEY_F10 and ui.has("type_toggle"):
 		ui.type_toggle.button_pressed = not ui.type_toggle.button_pressed
+		get_viewport().set_input_as_handled()
+		return
+	if event.pressed and event.keycode == KEY_ESCAPE and _let_go_of_keys():
 		get_viewport().set_input_as_handled()
 		return
 	if event.pressed and event.keycode == KEY_ESCAPE and (ui.type_toggle.button_pressed or selected != "KB1"
@@ -2444,18 +2448,108 @@ func _input(event: InputEvent) -> void:
 	get_viewport().set_input_as_handled()
 
 
-## The PC keyboard types on the C64: switched on with F10, or while the C64's
-## keyboard is the selected part (#111).
+## The PC keyboard types on the C64: switched on with F10, while the C64's
+## keyboard is the selected part (#111) or the TV SCREEN has the focus (#154).
 func _typing() -> bool:
 	if not ui.has("type_toggle"):
 		return false
 	if ui.cart_dialog.visible:  # its search takes the keys
 		return false
-	return ui.type_toggle.button_pressed or (selected == "KB1" and not ui.settings.visible)
+	if ui.type_toggle.button_pressed or _on_tv():
+		return true
+	return selected == "KB1" and not ui.settings.visible
+
+
+# The floating windows (#154): the last one opened or clicked has the focus, is
+# in front and has a bright frame. Those that cover everything are not among them.
+const FRAME_OFF := Color(0.3, 0.3, 0.33)
+var windows: Array[Control] = []
+var focused_window: Control
+
+
+## Make `panel` a window; `title` is dimmed while it is not in focus.
+func _add_window(panel: Control, title: Label = null) -> void:
+	var sb: StyleBoxFlat = panel.get_theme_stylebox("panel")
+	sb.set_border_width_all(2)
+	sb.border_color = FRAME_OFF
+	windows.append(panel)
+	if title != null:
+		panel.set_meta("title", title)
+	_frame_window(panel)
+	panel.visibility_changed.connect(func() -> void:
+		if panel.visible:
+			_focus_window(panel)
+		elif focused_window == panel:
+			_focus_window(null))
+
+
+func _frame_window(panel: Control) -> void:
+	var on := panel == focused_window
+	var sb: StyleBoxFlat = panel.get_theme_stylebox("panel")
+	sb.border_color = ACCENT if on else FRAME_OFF
+	sb.shadow_color = Color(ACCENT, 0.35)
+	sb.shadow_size = 6 if on else 0
+	if panel.has_meta("title"):
+		panel.get_meta("title").add_theme_color_override("font_color", ACCENT if on else Color(0.6, 0.6, 0.6))
+
+
+## Give a window the focus, or take it from all of them (null).
+func _focus_window(panel: Control) -> void:
+	if panel == focused_window:
+		return
+	focused_window = panel
+	for w in windows:
+		_frame_window(w)
+	if panel != null:
+		panel.move_to_front()
+		for over in ["cart_dialog", "menu"]:
+			if ui.has(over):
+				ui[over].move_to_front()
+		_hold_joystick(false)
+	if _on_tv():
+		get_viewport().gui_release_focus()
+	_show_typing()
+
+
+## A mouse button goes down: the window there gets the focus, the scene takes
+## it away. The panels at the sides do neither.
+func _focus_at(pos: Vector2) -> void:
+	if not ui.has("menu") or ui.menu.visible or ui.cart_dialog.visible:
+		return
+	var from_top := windows.duplicate()
+	from_top.sort_custom(func(a: Control, b: Control) -> bool: return a.get_index() > b.get_index())
+	for w: Control in from_top:
+		if w.visible and w.get_global_rect().has_point(pos):
+			_focus_window(w)
+			return
+	for side: Control in [ui.panel, ui.tools_panel]:
+		if side.visible and side.get_global_rect().has_point(pos):
+			return
+	_focus_window(null)
+
+
+func _on_tv() -> bool:
+	return ui.has("screen_panel") and focused_window == ui.screen_panel
+
+
+## Escape first ends what holds the keys: the joystick or the TV SCREEN.
+func _let_go_of_keys() -> bool:
+	if ui.menu.visible or ui.cart_dialog.visible or ui.type_toggle.button_pressed:
+		return false
+	if not joystick_held and not _on_tv():
+		return false
+	_hold_joystick(false)
+	if _on_tv():
+		_focus_window(null)
+	if selected == "KB1":
+		_select("")
+	return true
 
 
 ## Say that the keys go to the C64; when they no longer do, let go of all.
 func _show_typing() -> void:
+	if not ui.has("typing_note"):
+		return
 	var on := _typing()
 	ui.typing_note.visible = on
 	if not on:
@@ -2491,6 +2585,8 @@ func _release_typed() -> void:
 
 ## Typing starts or stops: no key stays down behind the player's back.
 func _on_typing(on: bool) -> void:
+	if on:
+		_hold_joystick(false)
 	_release_typed()
 	if not on and selected == "KB1":
 		_select("")  # else the selected keyboard would go on typing
@@ -2847,18 +2943,20 @@ func _drop_item() -> void:
 	_moving = {}
 
 
-## Settings from when the TV, the drive and the supply could be moved: they are
-## home again, and what the player had put there goes home too.
+## What the player had put where a fixed thing stands now goes home: settings
+## from when those could be moved, or from before the datasette moved (#155).
 func _clear_fixed_spots() -> void:
-	if not workspace.had_fixed:
-		return
+	var crowded := workspace.had_fixed
 	for name: String in workspace.places.keys():
 		var r := _item_rect(name, workspace.places[name])
 		for fixed: String in Workspace.FIXED:
 			var home: Vector3 = item_home[fixed]
 			if r.intersects(_item_rect(fixed, Vector2(home.x, home.z))):
 				workspace.places.erase(name)
+				crowded = true
 				break
+	if not crowded:
+		return
 	workspace.save()
 	keyboard_home.origin = _spot("KB1")
 	_set_case(case_closed, false)
@@ -3022,7 +3120,8 @@ func _open_menu(pos: Vector2) -> void:
 	var hit := _hit_at(pos)
 	var d: String = hit.get("d", "")
 	if hit.has("instrument"):
-		_use_instrument(hit.instrument)
+		# The menu of the joystick is that of its plug.
+		_use_instrument("joystick_cable" if hit.instrument == "joystick" else hit.instrument)
 		return
 	if d == "":
 		_board_menu(pos)
@@ -3260,6 +3359,8 @@ var _drag_last := Vector2.ZERO
 
 func _click(pos: Vector2, double: bool) -> void:
 	var hit := _hit_at(pos)
+	if hit.get("instrument", "") != "joystick":
+		_hold_joystick(false)
 	if hit.has("instrument"):
 		_use_instrument(hit.instrument)
 		return
@@ -3341,7 +3442,7 @@ func _move_target(by: Vector3) -> void:
 func _physics_process(delta: float) -> void:
 	if get_viewport().gui_get_focus_owner() is LineEdit:
 		return
-	if _typing():
+	if _typing() or joystick_held:
 		return
 	var d := Vector2.ZERO
 	if Input.is_physical_key_pressed(KEY_A): d.x -= 1
@@ -3506,6 +3607,7 @@ func _build_scope_panel(layer: CanvasLayer) -> void:
 	panel.visibility_changed.connect(func() -> void: probe_root.visible = panel.visible)
 	probe_root.visible = false
 	ui.scope_panel = panel
+	_add_window(panel, title)
 	ui.scope_screen = screen
 
 
@@ -3731,10 +3833,14 @@ const INSTRUMENT_TIPS := {
 	"scope_yellow": "Yellow input: click to take its probe",
 	"scope_blue": "Blue input: click to take its probe",
 	"phone": "Phone: call Petr for advice or the customer to pick the machine up",
-	"joystick": "Joystick: click to plug it in",
+	"joystick": "Joystick: click to take it in hand (WASD or arrows, space bar fires), right click for its ports",
 	"joystick_cable": "Plug of the joystick",
 	"logic": "Logic probe: click to pick it up",
 	"tv": "TV",
+	"lamp": "Bench lamp",
+	"mug": "Coffee, cold by now",
+	"notepad": "Notes from earlier repairs",
+	"solder": "Solder",
 	"screws": "Screws of the case",
 	"drive": "1541-II disk drive",
 	"case": "C64C case: click to put it on or take it off",
@@ -3760,6 +3866,12 @@ const TOOL_SPOTS := {
 	"air": [Vector3(0.285, 0.04, 0.005), 0.0],
 	"alcohol": [Vector3(0.29, 0.04, 0.07), -0.7],
 	"contact": [Vector3(0.33, 0.04, 0.04), 0.4],
+}
+## Not for work, but a bench without them looks unused (#153).
+const TABLE_THINGS := {
+	"mug": [Vector3(-0.60, 0.04, 0.16), 0.7],
+	"notepad": [Vector3(0.605, 0.04, 0.358), -0.2],
+	"solder": [Vector3(0.49, 0.04, 0.225), 0.3],
 }
 var instruments := {}  # name -> its node on the table
 var instrument_views := {}  # name -> SubViewport drawing its screen
@@ -3821,6 +3933,11 @@ func _build_instruments() -> void:
 	instruments.joystick = Joystick.build()
 	instruments.joystick.position = JOYSTICK_POS
 	instruments.joystick.rotation.y = -0.15
+	for name in TABLE_THINGS:
+		instruments[name] = Workshop.table_thing(name)
+		instruments[name].position = TABLE_THINGS[name][0]
+		instruments[name].rotation.y = TABLE_THINGS[name][1]
+	instruments.lamp = Workshop.lamp_foot()
 	for name in instruments:
 		add_child(instruments[name])
 		item_home[name] = instruments[name].position
@@ -3884,6 +4001,7 @@ func _build_meter_panel(layer: CanvasLayer) -> void:
 			_hold_lead("")
 		_place_leads())
 	ui.meter_panel = panel
+	_add_window(panel, title)
 
 
 func _use_instrument(name: String) -> void:
@@ -3896,7 +4014,9 @@ func _use_instrument(name: String) -> void:
 			_take_scope_probe(1)
 		"phone":
 			_show_phone(not ui.phone_panel.visible)
-		"joystick", "joystick_cable":
+		"joystick":
+			_hold_joystick(true)
+		"joystick_cable":
 			_show_menu(get_viewport().get_mouse_position(), "Joystick\n" + JOYSTICK_KEYS, _joystick_items())
 		"meter":
 			if not ui.meter_panel.visible:
@@ -3906,8 +4026,8 @@ func _use_instrument(name: String) -> void:
 			_hold_lead("logic")
 		"nose":
 			_sniff_board()
-		"tv", "screws":
-			pass  # only to be moved
+		"tv", "screws", "lamp", "mug", "notepad", "solder":
+			pass  # only to be moved, or not even that
 		"drive":
 			_drive_menu(get_viewport().get_mouse_position())
 		"case":
@@ -3977,18 +4097,41 @@ func _place_drive_cable() -> void:
 	Floppy.lay_cable(floppy, port)
 
 
-# The joystick (#152) goes into control port 1 or 2. The arrow keys move it
-# while nobody types, the numeric keypad always.
+# The joystick (#152) goes into control port 1 or 2. A click takes it in hand
+# (#157): then WASD, the arrows and the space bar are its own. Not in hand, the
+# arrow keys move it while nobody types; the numeric keypad always does.
 const JOYSTICK_POS := Vector3(0.36, 0.04, 0.245)
 const JOYSTICK_PORTS := {"CN9": 1, "CN8": 2}
-const JOYSTICK_KEYS := "arrows and right Ctrl, or the numeric keypad and 0"
+const JOYSTICK_KEYS := "WASD or arrows, space bar fires"
 const STICK_KEYS := {KEY_UP: Joystick.UP, KEY_DOWN: Joystick.DOWN, KEY_LEFT: Joystick.LEFT, KEY_RIGHT: Joystick.RIGHT}
+const HELD_KEYS := {KEY_W: Joystick.UP, KEY_S: Joystick.DOWN, KEY_A: Joystick.LEFT, KEY_D: Joystick.RIGHT, KEY_SPACE: Joystick.FIRE}
 const PAD_KEYS := {KEY_KP_8: Joystick.UP, KEY_KP_2: Joystick.DOWN, KEY_KP_4: Joystick.LEFT, KEY_KP_6: Joystick.RIGHT,
 	KEY_KP_7: Joystick.UP | Joystick.LEFT, KEY_KP_9: Joystick.UP | Joystick.RIGHT,
 	KEY_KP_1: Joystick.DOWN | Joystick.LEFT, KEY_KP_3: Joystick.DOWN | Joystick.RIGHT,
 	KEY_KP_0: Joystick.FIRE, KEY_KP_5: Joystick.FIRE}
 var joystick_in := ""  # the connector it is plugged into
+var joystick_held := false  # in the player's hand: the keys are its own
 var _stick_held := {}  # PC key -> its bits
+
+
+## Take the joystick in hand or let go of it. An unplugged one goes into port 2,
+## where most games want it.
+func _hold_joystick(on: bool) -> void:
+	if on == joystick_held:
+		return
+	joystick_held = on
+	instruments.joystick.get_node("Held").visible = on
+	ui.stick_note.visible = on
+	if not on:
+		_stick_held.clear()
+		_move_stick()
+		return
+	ui.type_toggle.button_pressed = false
+	if selected == "KB1":
+		_select("")
+	_focus_window(null)
+	if joystick_in == "":
+		_on_joystick("CN8")
 
 
 func _plug_joystick(d: String) -> void:
@@ -4001,16 +4144,17 @@ func _plug_joystick(d: String) -> void:
 func _on_joystick(d: String) -> void:
 	_plug_joystick(d)
 	if d == "":
+		_hold_joystick(false)
 		ui.log.text = "The joystick is unplugged."
 	else:
-		ui.log.text = "The joystick is in port %d. Move it with the %s." % [JOYSTICK_PORTS[d], JOYSTICK_KEYS]
+		ui.log.text = "The joystick is in port %d. Click it to take it in hand: %s." % [JOYSTICK_PORTS[d], JOYSTICK_KEYS]
 
 
 func _joystick_item(d: String) -> Dictionary:
 	var n: int = JOYSTICK_PORTS[d]
 	if joystick_in == d:
 		return RadialMenu.item("Unplug the joystick", -1, "Out of control port %d." % n, _on_joystick.bind(""))
-	return RadialMenu.item("Joystick into port %d" % n, -1, "Moves with the %s." % JOYSTICK_KEYS, _on_joystick.bind(d))
+	return RadialMenu.item("Joystick into port %d" % n, -1, "Then click the joystick: %s." % JOYSTICK_KEYS, _on_joystick.bind(d))
 
 
 func _joystick_items() -> Array[Dictionary]:
@@ -4028,6 +4172,8 @@ func _stick_key(event: InputEventKey) -> bool:
 	if joystick_in == "" or ui.cart_dialog.visible or ui.settings.visible:
 		return false
 	var bits: int = PAD_KEYS.get(code, 0)
+	if bits == 0 and joystick_held:
+		bits = HELD_KEYS.get(code, 0)
 	if bits == 0 and not _typing():
 		bits = STICK_KEYS.get(code, 0)
 		if code == KEY_CTRL and event.location == KEY_LOCATION_RIGHT:
@@ -4056,9 +4202,9 @@ func _place_joystick_cable() -> void:
 	Joystick.lay_cable(instruments.joystick, port)
 
 
-# The 1530 (#139) stands behind the disk drive. PLAY and the computer turn the
+# The 1530 (#139) stands left of the disk drive (#155). PLAY and the computer turn the
 # tape together: the KERNAL sees the key and switches the motor on.
-const DECK_POS := Vector3(-0.53, 0.04, -0.3)
+const DECK_POS := Vector3(-0.58, 0.04, -0.008)  # its front in line with the drive's
 var datasette: Node3D
 var _own_tape := PackedByteArray()  # the .tap from the settings, as last read
 
@@ -4523,8 +4669,16 @@ func _build_screen_panel(layer: CanvasLayer) -> void:
 	layer.add_child(panel)
 	var box := VBoxContainer.new()
 	panel.add_child(box)
-	var title := _label(box, "TV SCREEN   (drag to move)", 13)
-	title.add_theme_color_override("font_color", ACCENT)
+	var head := HBoxContainer.new()
+	box.add_child(head)
+	var title := _label(head, "TV SCREEN   (drag to move)", 13)
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var close := Button.new()
+	close.text = "✕"
+	close.tooltip_text = "Close (F9)"
+	close.focus_mode = Control.FOCUS_NONE
+	close.pressed.connect(func() -> void: _show_screen_panel(false))
+	head.add_child(close)
 	title.mouse_filter = Control.MOUSE_FILTER_STOP
 	title.mouse_default_cursor_shape = Control.CURSOR_MOVE
 	title.gui_input.connect(_on_screen_drag)
@@ -4541,10 +4695,12 @@ func _build_screen_panel(layer: CanvasLayer) -> void:
 	bg.gui_input.connect(_on_screen_picture_drag)
 	for c: Control in [panel, title, bg]:
 		c.gui_input.connect(_on_screen_right_click)
-	bg.tooltip_text = "Right click: zoom and volume"
+	bg.tooltip_text = "Click: the PC keyboard types on the C64. Right click: zoom and volume"
 	ui.screen_panel = panel
 	ui.screen_bg = bg
 	ui.screen_pic = pic
+	ui.screen_close = close
+	_add_window(panel, title)
 	_set_screen_zoom(SCREEN_SCALE)
 
 
