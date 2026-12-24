@@ -234,6 +234,19 @@ godot_export() {  # godot_export <target>
   fi
 }
 
+# The page (game/web/shell.html) downloads packed files and shows the progress,
+# so it needs their sizes. The plain files stay for browsers that cannot unpack.
+pack_web() {
+  local dir="$OUT/web" f sizes=""
+  for f in index.wasm index.side.wasm "$CRATE.wasm" index.pck; do
+    gzip -9nc "$dir/$f" >"$dir/$f.gz"
+    sizes+="\"$f\": [$(wc -c <"$dir/$f" | tr -d ' '), $(wc -c <"$dir/$f.gz" | tr -d ' ')], "
+  done
+  sed "s|/\*DOWNLOADS\*/|${sizes%, }|" "$dir/index.html" >"$dir/index.html.new"
+  mv "$dir/index.html.new" "$dir/index.html"
+  grep -q 'DOWNLOADS = {"index.wasm": \[' "$dir/index.html" || die "sizes missing in index.html"
+}
+
 package() {  # package <target>: add docs, archive into build/dist
   local dir="$OUT/$1" name="$APP-$VERSION-$1"
   [[ $PROFILE == debug ]] && name+="-debug"
@@ -278,6 +291,7 @@ for t in "${TARGETS[@]}"; do
   "build_$t"
   step "[$t] Godot export"
   godot_export "$t"
+  [[ $t != web ]] || pack_web
   package "$t"
 done
 

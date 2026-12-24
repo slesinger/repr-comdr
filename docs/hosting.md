@@ -31,6 +31,12 @@ Protection* Vercelu by zamklo celý web a je jen v placeném tarifu.
 Heslo chrání jen tuto adresu. Dokud je repozitář hry veřejný, jde sestavená hra
 stáhnout z větve `web-dist`.
 
+**Načítání:** stránka hry je naše (`game/web/shell.html`), ne ta z Godotu. Stahuje
+velké soubory najednou a zabalené (`*.gz`, asi 12 MB), ukazuje průběh a zmizí,
+až hra nakreslí první obraz (`_show_in_page` v `main.gd`). Velikosti souborů do
+ní doplní `pack_web` v `scripts/package.sh`. Prohlížeč bez `DecompressionStream`
+stáhne nezabalené soubory. Když hra přijde o grafiku, stránka to napíše.
+
 HTTPS, typ `.wasm` i `Cache-Control` nastavuje Vercel sám. Zbytek návodu je pro
 jiný hosting, platí z něj ale i kontrola v části 4 a poznámky o ROM.
 
@@ -41,7 +47,8 @@ scripts/package.sh web              # build/dist/repr-comdr-<verze>-web.zip
 ```
 
 Příprava počítače (Rust nightly, emsdk 3.1.74) je v [packaging.md](packaging.md).
-Balíček má asi 12 MB, po rozbalení asi 42 MB.
+Balíček má asi 25 MB, po rozbalení asi 55 MB (velké soubory jsou v něm dvakrát,
+i zabalené). Hráč stahuje asi 12 MB.
 
 ## 2. Nahrát na server
 
@@ -70,7 +77,8 @@ Soubory nepřejmenovávej, `index.html` je hledá pod jejich jmény. `LICENSE` a
 |----|------|
 | HTTPS | Bez něj prohlížeč některé funkce vypne a hra se nemusí spustit. |
 | `.wasm` jako `application/wasm` | Jinak se hra načítá pomaleji a v konzoli je varování. |
-| Komprese `.wasm`, `.js`, `.pck` | Stahuje se asi 12 MB místo 42 MB. |
+| Soubory `.gz` posílat bez `Content-Encoding` | Rozbaluje je stránka sama. |
+| Komprese `.wasm`, `.js`, `.pck` | Hlavně pro prohlížeče, které `.gz` rozbalit neumí. |
 | `Cache-Control: no-cache` | Jména souborů se mezi verzemi nemění. Prohlížeč se zeptá, zda je soubor nový, a nezměněný znovu nestahuje. |
 
 Hlavičky COOP/COEP potřeba **nejsou**, hra je sestavená bez vláken.
@@ -141,6 +149,7 @@ prvním kliknutí hrát zvuk (dřív ho prohlížeč nepustí).
 | 404 na `index.js` nebo `index.wasm` | Nahraná je celá složka místo obsahu, nebo adresa bez lomítka na konci. |
 | Načítání se zastaví, v konzoli je chyba WebAssembly | Soubor se nenahrál celý. Porovnej velikosti a nahraj znovu. |
 | Po aktualizaci běží stará verze | Chybí `no-cache`. Pomůže Ctrl+Shift+R, za CDN i vymazání její cache. |
+| „incomplete“ nebo chyba rozbalení | Server posílá `.gz` s `Content-Encoding`, nebo se nenahrály všechny soubory. |
 | Hláška o WebGL 2 | Starý prohlížeč nebo vypnutá grafická akcelerace. |
 
 ## 5. Aktualizace
