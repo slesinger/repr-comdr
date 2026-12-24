@@ -11,6 +11,7 @@ const COPPER_PATH := "res://board/250469/copper.json"
 ## Copper under the green solder mask: a lighter, yellower green.
 const TRACE_COLOR := Color(0.12, 0.37, 0.15)
 const TRACE_LIFT := 0.000025  # over the board face, under the pads' tin
+const VIA := "a via of the ground plane"
 const THICK := 0.0016  # board thickness, m
 const COPPER := 0.00004  # pad height over the mask, m
 
@@ -18,6 +19,7 @@ var size_mm := Vector2.ZERO
 var outline: Array = []  # loops of [x, y] mm; [0] = the board edge
 var footprints := {}  # ref -> {ref, side, x, y, rot, body, pads: [...]}
 var copper_path := ""
+var ground_spots: Array = []  # bare GND metal between the parts: [x, y, reach (mm), what it is]
 
 
 func _init(path := PATH, cu_path := COPPER_PATH) -> void:
@@ -33,6 +35,10 @@ func _init(path := PATH, cu_path := COPPER_PATH) -> void:
 	for f in d.footprints:
 		if f.ref != "" and not f.ref.begins_with("REF"):
 			footprints[f.ref] = f
+		else:
+			for p in f.pads:
+				if p.net == "GND":
+					ground_spots.append([p.x, p.y, p.w / 2.0 + 0.5, "a bare ground pad"])
 
 
 func loaded() -> bool:
@@ -207,7 +213,10 @@ func copper_node(origin: Vector3, mm: float, y_top: float) -> Node3D:
 		root.add_child(mi)
 	var ring: Array[Transform3D] = []
 	var hole: Array[Transform3D] = []
+	var known := ground_spots.any(func(g: Array) -> bool: return g[3] == VIA)
 	for v in cu.vias:
+		if not known and cu.nets[int(v[4])] == "GND":
+			ground_spots.append([v[0], v[1], v[2] / 2.0 + 0.4, VIA])
 		var at := Vector3(v[0] * mm, 0, v[1] * mm)
 		for y in [y_top + COPPER / 2.0, y_top - THICK - COPPER / 2.0]:
 			ring.append(Transform3D(Basis.from_scale(Vector3(v[2] * mm, COPPER, v[2] * mm)), at + Vector3(0, y, 0)))

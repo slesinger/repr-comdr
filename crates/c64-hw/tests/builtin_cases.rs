@@ -36,6 +36,7 @@ fn broken_and_fixable(case: &c64_hw::Case) {
     assert_ne!(evaluate(&sim), CaseOutcome::Fixed);
 
     sim.set_power(false);
+    sim.set_lid(true).unwrap();
     for f in case.faults.clone() {
         match f {
             // Copper on the board: a wire bridge, not a new part.
@@ -43,8 +44,14 @@ fn broken_and_fixable(case: &c64_hw::Case) {
                 assert_eq!(sim.bridge(&component, pin), Ok(true), "{}", case.id);
             }
             // Fresh solder is enough, also on a connector.
-            c64_hw::fault::Fault::ColdJoint { component, pin } if component.starts_with("CN") => {
+            c64_hw::fault::Fault::ColdJoint { component, pin }
+                if component.starts_with("CN") || component == "M1" =>
+            {
                 assert_eq!(sim.reflow(&component, pin), Ok(true), "{}", case.id);
+            }
+            // Contact cleaner, on a connector or in a socket.
+            c64_hw::fault::Fault::DirtyContact { component, .. } => {
+                assert!(sim.clean_contacts(&component).is_ok(), "{}", case.id);
             }
             f => sim.replace(f.component()).unwrap(),
         }

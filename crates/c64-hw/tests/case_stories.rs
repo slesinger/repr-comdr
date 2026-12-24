@@ -1,4 +1,4 @@
-//! The stories of cases 022-060 against the simulation: the machine shows
+//! The stories of cases 022-069 against the simulation: the machine shows
 //! what the customer says, and the measurements Petr sends the player to
 //! point where he says they do.
 
@@ -65,6 +65,7 @@ fn more_machines_that_do_not_start() {
         ("058", true, Black, Silent),
         ("059", true, Black, Silent),
         ("060", true, Black, Silent),
+        ("065", true, Black, Silent),
         ("034", true, Garbage, Silent),
         ("054", true, Garbage, Sound),
     ]);
@@ -92,6 +93,10 @@ fn machines_that_start_with_something_missing() {
         ("051", Sound, true, true, NoMotor),
         ("052", Silent, true, true, Motor),
         ("057", Silent, true, false, NoMotor),
+        ("061", Silent, true, true, Motor),
+        ("062", Sound, false, true, Motor),
+        ("063", Sound, true, true, NoMotor),
+        ("064", Silent, true, true, NoMotor),
     ] {
         let s = on(id).symptoms();
         assert_eq!(s.screen, Ready, "{id}");
@@ -241,6 +246,42 @@ fn the_diagnostic_cartridge_clears_the_rest() {
 }
 
 #[test]
+fn dirty_contacts_come_clean() {
+    // 061: the select is there on the board and missing on the leg.
+    let s = on("061");
+    assert_eq!(s.probe_logic("U9", 8), Ok(Floating));
+    assert!(s.is_socketed("U9"));
+    // Pulling the chip and putting the same one back wipes the contacts.
+    let mut s = off("061");
+    s.remove("U9").unwrap();
+    s.install("U9", c64_hw::sim::Install::default()).unwrap();
+    assert!(s.faults().is_empty());
+    // A soldered chip has no contacts, a running machine gets no spray.
+    assert!(off("061").clean_contacts("U6").is_err());
+    assert!(on("061").clean_contacts("U9").is_err());
+    // Neither solder nor a wire helps a contact.
+    let mut s = off("062");
+    assert_eq!(s.reflow("CN1", 14), Ok(false));
+    assert_eq!(s.bridge("CN1", 14), Ok(false));
+    assert!(!s.key_works(6, 7) && s.key_works(5, 7));
+    assert!(s.inspect("CN1")[0].starts_with("pin 14"));
+    assert_eq!(s.clean_contacts("CN1"), Ok(1));
+    assert!(s.key_works(6, 7));
+    // 063: the board's side of the dirty contact carries the signal.
+    assert!(off("063").inspect("CN3")[1].starts_with("pin C"));
+    // 064: no AC behind the plug, and none at the fuse.
+    let s = on("064");
+    assert!(s.measure_ac("F1", 1).unwrap() < 0.1 && s.measure_dc("CN7", 4).unwrap() > 4.9);
+    assert!(!s.is_blown_fuse("F1"));
+    // 065: one by one.
+    let mut s = off("065");
+    s.clean_contacts("U4").unwrap();
+    s.set_power(true);
+    s.settle();
+    assert_eq!((s.screen(), s.audio(), s.disk_ok()), (Ready, Silent, false));
+}
+
+#[test]
 fn a_blocked_keyboard_takes_no_key() {
     let mut s = on("043");
     let before = s.machine().unwrap().screen_text();
@@ -282,4 +323,31 @@ fn faults_hidden_behind_each_other_show_one_by_one() {
     s.set_power(true);
     s.settle();
     assert_eq!(s.screen(), Black);
+}
+
+#[test]
+fn the_modulator_loses_the_picture_or_its_colour() {
+    // 066: the machine plays, the VIC-II draws, the TV gets nothing.
+    let s = on("066");
+    assert_eq!((s.screen(), s.audio()), (Screen::NoSignal, Sound));
+    assert_eq!(s.probe_logic("U7", 15), Ok(Pulsing));
+    assert_eq!(
+        s.probe_logic("M1", 5),
+        Ok(Pulsing),
+        "the colour is still mixed in"
+    );
+    assert_eq!(s.probe_logic("M1", 6), Ok(Low));
+    // 067: grey on composite only; 068: everywhere; 069: at the can's leg.
+    for (id, on_the_monitor) in [("067", true), ("068", false), ("069", false)] {
+        let s = on(id);
+        assert_eq!((s.screen(), s.symptoms().colour), (Ready, false), "{id}");
+        let colour = s.probe_logic("CN5", 6) == Ok(Pulsing);
+        assert_eq!(colour, on_the_monitor, "{id}");
+    }
+    let mut s = off("069");
+    assert!(s.inspect("M1")[0].starts_with("pin 4"));
+    assert_eq!(s.reflow("M1", 4), Ok(true));
+    s.set_power(true);
+    s.settle();
+    assert!(s.symptoms().colour);
 }

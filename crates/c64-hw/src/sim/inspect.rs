@@ -20,6 +20,12 @@ impl Simulation {
                 Fault::ColdJoint { pin, .. } => out.push(format!(
                     "pin {pin}: dull grey joint with a hairline crack around the lead"
                 )),
+                Fault::DirtyContact { pin, .. } => out.push(format!(
+                    "pin {}: contact dull and dark, a film of oxide on it",
+                    c.pin(*pin)
+                        .and_then(|p| p.pad.clone())
+                        .unwrap_or_else(|| pin.to_string())
+                )),
                 Fault::OpenTrace { pin, .. } => out.push(format!(
                     "pin {pin}: hairline crack across the copper trace next to the pad"
                 )),

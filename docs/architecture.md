@@ -305,6 +305,62 @@ Zaseknutý adresní pin (`stuck_pin` na A0–A7) vynutí ten bit v adrese řádk
 i sloupce, ale jen v tom jednom čipu: paměť se zrcadlí, test RAM skončí dřív
 (méně BYTES FREE) a text se objeví dvakrát. Případ 014 (U10 A7 trvale nízko).
 
+**Zanesené kontakty (#146):** `dirty_contact {component, pin}` = zoxidovaný
+kontakt konektoru nebo patice, elektricky jako studený spoj. Opraví ho
+„Contact cleaner“ na dílu (`Simulation::clean_contacts`, 2 body), u čipu
+v patici i jeho vytažení a vrácení. Přepájení ani propojka nepomůžou. Hrot na
+konektoru měří stranu desky. Pole `sockets` v TOML zakázky říká, které čipy už
+v paticích sedí. Zakázky 061–065. Sprej leží na stole mezi čisticími nástroji.
+
+**RF modulátor (#133, `sim/modulator.rs`, `game/scripts/modulator.gd`):**
+v plechovce M1 je obrazový zesilovač: emitorový sledovač pro jas (D2, Q2) a pro
+barvu (Q1) a C6, který barvu přimíchá do kompozitu. Díly mají v datech desky
+`inside = "M1"` a označení `M1-…`; dokud je víko zavřené, nejde je měřit ani
+vyjmout (`set_lid`, 2 body, jen při vypnutém stroji). TV je na kompozitu: bez
+jasu ukazuje šum (`Screen::NoSignal`), i když stroj běží a hraje, bez barvy je
+obraz šedý (`Symptoms::colour`, `tv_frame`). Zakázky 066–069.
+**Odhad:** schéma modulátoru pro 250469 jsme nenašli. Hodnoty jsou ze
+servisního schématu 251696, stejné stupně mají i modulátory MD6; rozmístění
+dílů v plechovce je vymyšlené a RF část se nesimuluje. Kvůli předpětí Q1
+(R2 + R3) má +5 V proti GND 8,9 kΩ.
+
+**Telefon (#150, `phone.gd`):** véčko na stole nahrazuje tlačítka Call Petr a
+Return to customer. Kliknutím se otevře adresář: Petr (rada za 68 bodů) a
+zákazník s náhodným jménem (uloží se s rozdělanou prací), který si buď přijde,
+nebo reklamuje. Zákazník chce počítač vcelku (#151, `_in_pieces`): zapojená
+klávesnice, žádný harness, víko na modulátoru a case. Prach nevadí.
+
+**Joystick (#152, `joystick.gd`):** tvarem podle Competition Pro, rozměry jsou
+odhad a logo chybí. Patří do CN9 (port 1) nebo CN8 (port 2) a stahuje linky
+CIA 1 k zemi, takže port 1 jako na skutečném stroji píše do klávesnice. Ovládají
+ho šipky a pravý Ctrl, když se nepíše na C64, a numerická klávesnice vždy.
+
+**Kazetová mechanika 1530 (#139, `tape.rs`, `datasette.gd`):** stojí za
+disketovkou, konektor patří na CN3. Páska je řada pulzů: vlastní `.tap` (verze 0
+a 1) ze Settings, jinak kazeta s našimi programy, nahraná stejně, jak nahrává
+KERNAL. PLAY stáhne CASS_SENSE, program na portu P5 pustí motor a každý pulz
+udělá hranu na /FLAG u CIA 1. Dekódování je věc KERNALu v počítači, takže LOAD
+potřebuje hráčův originál (s ním jsme ho nezkoušeli); náš KERNAL jen točí motorem,
+dokud je klávesa dole. Závady motoru (Q1, Q2, CR1) a kontaktů CN3 jsou na
+páskách vidět, stejně jako signály na sondě a osciloskopu. Chybí SAVE,
+převíjení je okamžité a počítadlo je odhad.
+
+**Náhradní součástky (#134, `alternatives.rs`, `sim/alternatives.rs`):** menu
+U9, U7, U4 a M1 má položku „Something else“: ARMSID (filtruje sám, C70/C71
+nevadí), SwinSID Nano (hraje, ale registry nejdou číst), MOS 6581 na adaptéru
+(tmavší filtr, hlasité samply; hrubý odhad), VIC-II Kawari (TV na HDMI, mimo
+modulátor, vlastní barvy), EPROM s nočním KERNALem (náš v jiných barvách,
+u hráčova originálu se změní tři bajty jen v paměti) a A/V deska místo celé
+plechovky modulátoru. Závada, kterou náhrada obejde, se při vrácení
+zákazníkovi nepočítá (`faults_that_matter`). Skutečný Kawari je určený pro
+starší desky; ve hře pasuje i do 250469. Popisy jsou vlastní, zdroj faktů má
+každá položka u sebe.
+
+**Reset po zapnutí (#141):** `/RES` drží C43 přes RP3 (`reset_cycles`, asi
+0,3 s po zapnutí), teprve pak se rozeběhne CPU; PHI2 běží už během resetu.
+Osciloskop si jednorázový průběh od zapnutí pamatuje: časová základna
+100 ms/dílek ukáže poslední zapnutí.
+
 ## Panel nástrojů
 
 Pravý panel (`_build_tools_panel` v `main.gd`, issue #26) má jen
@@ -314,7 +370,9 @@ Přístroje na stole (#79, `game/scripts/instruments.gd`): multimetr, osciloskop
 a logická sonda stojí na stole místo v panelu. Klik na multimetr otevře pohled
 (`meter_face.gd`) s displejem a otočným voličem; klik na zdířku vezme kabel a
 další kliky na piny tam přesouvají červenou nebo černou sondu (černá je jinak
-na GND, druhý klik na její zdířku ji tam vrátí). S černou na pinu ukazují V i
+na GND, druhý klik na její zdířku ji tam vrátí). Černá jde připnout i na holý
+uzemněný kov (#132): kryt cartridge portu, plechovku modulátoru, CN4, CN5 a
+plošky GND; klik těsně vedle pinu se chytí nejbližšího. S černou na pinu ukazují V i
 Ω rozdíl mezi sondami. Čtení stojí 1 bod, když se pohnula sonda nebo volič;
 pak je displej živý zdarma (`RepairBench::meter`). Měření z menu pinu nastaví
 i přístroj. Logickou sondu klik vezme do ruky, na pinu svítí podle úrovně.
@@ -369,6 +427,15 @@ nejdou položit na desku ani na zavřený počítač. Místa se ukládají do
 `user://settings.cfg`, sekce `workspace`; vyjmuté díly se posouvat dají, ale
 neukládají se. „Reset workspace“ v Settings vrátí vše na výchozí místa. Co
 leží v cestě, uhne při zavření počítače do case dopředu nebo dozadu.
+Uložená hra (#135, `game/scripts/save_game.gd`, `c64-hw/src/save.rs`): vteřinu
+po každé změně se zapíše `user://progress.cfg`: rozdělaná zakázka (závady,
+vyjmuté díly, patice, práce, rady Petra, měření, špína a co je vyčištěné)
+a nejlepší hvězdičky za každou zakázku. V prohlížeči je `user://` úložiště
+stránky (IndexedDB). Po spuštění hra pokračuje, kde skončila; stroj je vypnutý
+a cartridge ani disketová mechanika nejsou zapojené. Poškozený nebo starý
+soubor hra přeskočí a začne první zakázkou. Nový trvalý stav stroje patří do
+`BenchState`.
+
 Nový předmět na stole: kolizní těleso s metou `instrument` a záznam v
 `item_home` v `main.gd`.
 
@@ -455,7 +522,7 @@ Test hlídá, že každý díl desky 250469 má aspoň jeden odkaz.
   I/(n·C)), `short` (síť na 0 V; zkrat C63 spálí F1), `open`. Vyschlý C63
   srazí 9V UNREG na 2/π špičky, SID to ještě ustojí; s přerušeným C45 už
   stabilizátor vypadne. Svodový C43 (~1 kΩ) dělí RP3 pod práh 74LS14 → reset
-  drží. Časování RC (délka resetu) zatím nemodelujeme, jen ustálený stav.
+  drží.
 - Přístroje: multimetr DC/AC, logická sonda (low/high/pulsing/floating),
   diagnostická cartridge (běží na emulovaném CPU, obraz na TV).
 - Výměna součástky jen při vypnutém stroji. Přepětí ze zdroje (> 5,7 V) při
@@ -498,7 +565,9 @@ Test hlídá, že každý díl desky 250469 má aspoň jeden odkaz.
   Každá strana desky má masku zbylé špíny (1 mm na texel), kterou čtou shadery
   v `board_wear.gd`; prach na dílech čte stejnou masku shora. Vzetí a použití
   nástroje stojí 1 bod, alkohol, kartáček a tyčinky chtějí vypnutý stroj.
-  Čištění zatím nemá vliv na závady ani na hodnocení.
+  Čištění desky nemá vliv na závady ani na hodnocení (kontakty čistí zvláštní
+  sprej, #146). Každá zakázka přijde jinak špinavá (#145, `BoardWear.roll`):
+  prach, mastnota, kruhy od kávy a kapky podle `dirt_seed`.
 - Pojistka F1 (#91): skleněná, v držácích, drátek uvnitř; prasklá je vidět na
   pohled zdarma (`is_blown_fuse`). Zakázka 019: zkrat C63 za můstkem spálí
   každou novou pojistku, nejdřív vyměnit C63.

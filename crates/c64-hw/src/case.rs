@@ -1,6 +1,6 @@
 //! Repair cases: a board, hidden faults and the customer's story.
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::fault::Fault;
 use crate::hints::Hint;
@@ -27,6 +27,9 @@ pub struct Case {
     /// schematic and its place on the board (harder levels, #21).
     #[serde(default)]
     pub unreadable: Vec<String>,
+    /// Chips that sit in a socket when the machine comes in.
+    #[serde(default)]
+    pub sockets: Vec<String>,
     /// What Petr says when the player calls him, see [`crate::hints`].
     #[serde(default)]
     pub hints: Vec<Hint>,
@@ -64,7 +67,8 @@ pub fn ids_for_difficulty(cases: &[Case], level: u8) -> Vec<String> {
         .unwrap_or_default()
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum CaseOutcome {
     /// Machine boots to READY with no faults left.
     Fixed,
@@ -81,17 +85,18 @@ impl Case {
     /// Build a fresh simulation for this case, powered off.
     pub fn start(&self) -> Option<Simulation> {
         let board = crate::builtin::board(&self.board)?;
-        Some(Simulation::new(board, self.faults.clone()))
+        Some(Simulation::new(board, self.faults.clone()).with_sockets(&self.sockets))
     }
 }
 
 /// Judge the machine as the customer would after a test power-up.
 pub fn evaluate(sim: &Simulation) -> CaseOutcome {
     let mut probe = Simulation::new(sim.board().clone(), sim.faults().to_vec());
+    probe.keep_alternatives_of(sim);
     probe.set_power(true);
     probe.settle();
     let sym = probe.symptoms();
-    match (sym == Symptoms::HEALTHY, probe.faults().is_empty()) {
+    match (sym == Symptoms::HEALTHY, probe.faults_that_matter() == 0) {
         (true, true) => CaseOutcome::Fixed,
         // Looks fine to the customer, but a fault is still lurking.
         (true, false) => CaseOutcome::PartiallyFixed,

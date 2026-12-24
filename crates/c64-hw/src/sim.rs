@@ -14,8 +14,10 @@
 //! lockstep. Rails, clocks and sound still come from the functional model.
 //! See docs/architecture.md.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
+
+use serde::{Deserialize, Serialize};
 
 use crate::board::{Board, ComponentDef, ComponentKind, NetKind};
 use crate::d64::Disk;
@@ -25,9 +27,12 @@ use crate::firmware::Firmware;
 use crate::machine::{Cartridge, ChipLink, Frame, Machine, Wiring};
 use crate::network::{self, Element, Junction, Network};
 use crate::sid::FilterCap;
+use crate::tape::{Datasette, Tape};
 
+mod alternatives;
 mod inspect;
 mod load;
+mod modulator;
 mod scope;
 mod signals;
 mod smell;
@@ -94,6 +99,8 @@ pub struct Symptoms {
     /// The motor of a datasette on the cassette port. Only meaningful at
     /// READY.
     pub tape: TapeMotor,
+    /// The picture has its colours. Only meaningful with a picture.
+    pub colour: bool,
 }
 
 /// What the motor of a connected datasette does.
@@ -115,6 +122,7 @@ impl Symptoms {
         keyboard: true,
         disk: true,
         tape: TapeMotor::Ok,
+        colour: true,
     };
 }
 
@@ -124,6 +132,8 @@ pub enum MeasureError {
     NoSuchPin(String, u8),
     /// The part is out of the board: its pins touch nothing.
     Removed(String),
+    /// The part is in a closed can.
+    Covered(String),
     /// Ohmmeter on a live board: the reading would be meaningless and a
     /// real meter can be damaged.
     Powered,
@@ -138,6 +148,7 @@ impl std::fmt::Display for MeasureError {
             MeasureError::NoSuchComponent(d) => write!(f, "no component {d}"),
             MeasureError::NoSuchPin(d, p) => write!(f, "{d} has no modelled pin {p}"),
             MeasureError::Removed(d) => write!(f, "{d} is out of the board"),
+            MeasureError::Covered(d) => write!(f, "{d} is under the lid of the modulator"),
             MeasureError::Powered => write!(f, "switch the power off before measuring resistance"),
             MeasureError::NotInSeries(d, p) => {
                 write!(
@@ -216,6 +227,8 @@ pub struct Simulation {
     board: Board,
     faults: Vec<Fault>,
     powered: bool,
+    /// Cycles since the power came on.
+    on_cycles: u64,
     /// Log of things that happened (damage on power-up etc.), for the UI.
     events: Vec<String>,
     cartridge: Option<Cartridge>,
@@ -241,10 +254,31 @@ pub struct Simulation {
     /// The disk drive, if plugged into the serial port. It is in here only
     /// while the machine is off; the running machine has it on its bus.
     drive: Option<Drive>,
+    /// The datasette, in the same way.
+    deck: Option<Datasette>,
+    /// The lid of the RF modulator is off.
+    lid_off: bool,
+    /// Places with another part than the original: designator to the id in
+    /// [`crate::alternatives`].
+    alternatives: BTreeMap<String, String>,
+}
+
+/// The lasting part of a [`Simulation`]: what a night on the bench keeps.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BenchState {
+    pub faults: Vec<Fault>,
+    pub removed: BTreeSet<String>,
+    pub socketed: BTreeSet<String>,
+    pub peak_temps: BTreeMap<String, f32>,
+    pub harness: bool,
+    pub lid_off: bool,
+    /// Alternative parts, by designator.
+    #[serde(default)]
+    pub alternatives: BTreeMap<String, String>,
 }
 
 /// How a part goes back into the board.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Install {
     /// A known good part instead of the one that came out.
     pub new_part: bool,
@@ -267,6 +301,7 @@ impl Simulation {
             board,
             faults,
             powered: false,
+            on_cycles: 0,
             events: Vec::new(),
             cartridge: None,
             harness: false,
@@ -278,7 +313,56 @@ impl Simulation {
             firmware: Firmware::open(),
             verdict: None,
             drive: None,
+            deck: None,
+            lid_off: false,
+            alternatives: BTreeMap::new(),
         }
+    }
+
+    /// These chips sit in sockets (somebody's earlier work, or the factory's).
+    pub fn with_sockets(mut self, designators: &[String]) -> Self {
+        self.socketed.extend(designators.iter().cloned());
+        self
+    }
+
+    /// What the technician has done to the machine so far, for a save file.
+    pub fn bench_state(&self) -> BenchState {
+        BenchState {
+            faults: self.faults.clone(),
+            removed: self.removed.clone(),
+            socketed: self.socketed.clone(),
+            peak_temps: self.peak_temps.clone().into_iter().collect(),
+            harness: self.harness,
+            lid_off: self.lid_off,
+            alternatives: self.alternatives.clone(),
+        }
+    }
+
+    /// The machine as `bench_state` found it: switched off and cooled down,
+    /// with empty ports. None if it does not fit this board.
+    pub fn with_bench_state(mut self, state: BenchState) -> Option<Self> {
+        let known = |d: &String| self.board.component(d).is_some();
+        let fits = state.removed.iter().all(known)
+            && state.socketed.iter().all(known)
+            && state
+                .alternatives
+                .iter()
+                .all(|(d, id)| crate::alternatives::for_part(d).any(|a| a.id == id))
+            && state.faults.iter().all(|f| {
+                self.board.component(f.component()).is_some()
+                    && !matches!(f, Fault::DeadKey { column, row, .. } if *column > 7 || *row > 7)
+            });
+        if !fits {
+            return None;
+        }
+        self.faults = state.faults;
+        self.removed = state.removed;
+        self.socketed = state.socketed;
+        self.peak_temps = state.peak_temps.into_iter().collect();
+        self.harness = state.harness;
+        self.lid_off = state.lid_off;
+        self.alternatives = state.alternatives;
+        Some(self)
     }
 
     pub fn board(&self) -> &Board {
@@ -303,25 +387,37 @@ impl Simulation {
             self.typed = false;
             self.verdict = None;
             self.apply_power_on_damage();
-            if self.cpu_running() {
-                let boot =
-                    |w| Machine::with_firmware(w, self.cartridge.clone(), self.firmware.clone());
-                let (machine, reference) = (boot(self.wiring()), boot(self.healthy_wiring()));
-                let machine = self.machine.insert(machine);
-                self.reference = Some(reference);
-                // The C64's reset line resets the drive too.
-                if let Some(mut d) = self.drive.take() {
-                    d.reset();
-                    *machine.drive_mut() = Some(d);
-                }
-            }
+            self.on_cycles = 0;
+            self.start_cpu();
         } else if !on {
             self.powered = false;
             if let Some(mut m) = self.machine.take() {
                 self.drive = m.drive_mut().take();
+                self.deck = m.deck_mut().take();
+                if let Some(d) = &mut self.deck {
+                    d.step(0, false);
+                }
             }
             self.reference = None;
         }
+    }
+
+    /// The CPU starts once the power-on reset lets it go.
+    fn start_cpu(&mut self) {
+        if self.machine.is_some() || !self.cpu_running() {
+            return;
+        }
+        let firmware = self.fitted_firmware();
+        let boot = |w| Machine::with_firmware(w, self.cartridge.clone(), firmware.clone());
+        let (machine, reference) = (boot(self.wiring()), boot(self.healthy_wiring()));
+        let machine = self.machine.insert(machine);
+        self.reference = Some(reference);
+        // The C64's reset line resets the drive too.
+        if let Some(mut d) = self.drive.take() {
+            d.reset();
+            *machine.drive_mut() = Some(d);
+        }
+        *machine.deck_mut() = self.deck.take();
     }
 
     /// Run long enough for the machine to boot (2 s), as a customer would
@@ -329,7 +425,11 @@ impl Simulation {
     pub fn settle(&mut self) {
         // The original KERNAL's RAM test takes longer than ours.
         let slow = if self.firmware.has_basic() { 2 } else { 1 };
-        self.run(slow * BOOT_FRAMES * crate::machine::CYCLES_PER_FRAME);
+        let held = self
+            .reset_cycles()
+            .unwrap_or(0)
+            .saturating_sub(self.on_cycles);
+        self.run(held + slow * BOOT_FRAMES * crate::machine::CYCLES_PER_FRAME);
     }
 
     /// Put other contents into the ROM chips, from the next power-on.
@@ -380,8 +480,16 @@ impl Simulation {
             return false;
         }
         let cut = |name: String| {
+            // At the keyboard's own plug, or in the socket on the board.
             kb.pin_named(&name)
                 .is_some_and(|p| self.has_cold_joint(d, p.number))
+                || self
+                    .board
+                    .components_of(ComponentKind::Connector)
+                    .any(|cn| {
+                        cn.pin_named(&name)
+                            .is_some_and(|p| self.has_cold_joint(&cn.designator, p.number))
+                    })
         };
         !cut(format!("COL{column}"))
             && !cut(format!("ROW{row}"))
@@ -401,6 +509,75 @@ impl Simulation {
         self.faults.retain(|f| !matches!(f, Fault::DeadKey { .. }));
         self.events.push("keyboard contacts cleaned".into());
         Ok(before - self.faults.len())
+    }
+
+    /// Spray contact cleaner on the contacts of a connector or into a chip's
+    /// socket and work it in (machine off). Says how many contacts were bad.
+    pub fn clean_contacts(&mut self, designator: &str) -> Result<usize, String> {
+        let Some(c) = self.board.component(designator) else {
+            return Err(format!("no component {designator}"));
+        };
+        if c.kind == ComponentKind::Keyboard {
+            return Err("open the keyboard to clean the contacts under its keys".into());
+        }
+        let contacts = matches!(c.kind, ComponentKind::Connector | ComponentKind::Switch)
+            || self.is_socketed(designator);
+        if !contacts {
+            return Err(format!(
+                "{designator} is soldered in: no contacts to clean there"
+            ));
+        }
+        if self.powered {
+            return Err("switch the machine off before spraying contact cleaner".into());
+        }
+        let before = self.faults.len();
+        self.faults
+            .retain(|f| f.component() != designator || !matches!(f, Fault::DirtyContact { .. }));
+        self.events
+            .push(format!("contacts of {designator} cleaned"));
+        Ok(before - self.faults.len())
+    }
+
+    /// How many of the connector contacts on `net` do not reach the board,
+    /// and how many there are.
+    fn lost_contacts(&self, net: &str) -> (usize, usize) {
+        let mut out = (0, 0);
+        for c in self.board.components_of(ComponentKind::Connector) {
+            for p in c.pins.iter().filter(|p| p.net == net) {
+                out.1 += 1;
+                out.0 += usize::from(self.has_cold_joint(&c.designator, p.number));
+            }
+        }
+        out
+    }
+
+    /// A joystick in control port 1 or 2 closes these switches to ground:
+    /// up, down, left, right, fire from bit 0.
+    pub fn set_joystick(&mut self, port: u8, bits: u8) {
+        let prefix = if port == 1 { "CIA1_PB" } else { "CIA1_PA" };
+        let mut works = 0;
+        for c in self.board.components_of(ComponentKind::Connector) {
+            let good = |p: &crate::board::PinDef| !self.has_cold_joint(&c.designator, p.number);
+            let is_port = c
+                .pin_named("BUTTON")
+                .is_some_and(|p| p.net.starts_with(prefix));
+            if is_port && c.pin_named("GND").is_some_and(good) {
+                for (i, name) in ["JOY0", "JOY1", "JOY2", "JOY3", "BUTTON"]
+                    .iter()
+                    .enumerate()
+                {
+                    if c.pin_named(name).is_some_and(good) {
+                        works |= 1 << i;
+                    }
+                }
+            }
+        }
+        if bits != 0 {
+            self.before_typing(); // port 1 types like the keyboard
+        }
+        if let Some(m) = &mut self.machine {
+            m.set_joystick(port, bits & works);
+        }
     }
 
     /// Hold or let go of the RESTORE key.
@@ -501,6 +678,48 @@ impl Simulation {
         }
     }
 
+    /// Plug a datasette into the cassette port, with a cassette in it.
+    pub fn connect_deck(&mut self, tape: Tape) {
+        *self.deck_slot() = Some(Datasette::new(tape));
+        self.events.push("datasette plugged in".into());
+    }
+
+    pub fn disconnect_deck(&mut self) {
+        if self.deck_slot().take().is_some() {
+            self.events.push("datasette unplugged".into());
+        }
+    }
+
+    fn deck_slot(&mut self) -> &mut Option<Datasette> {
+        match &mut self.machine {
+            Some(m) => m.deck_mut(),
+            None => &mut self.deck,
+        }
+    }
+
+    pub fn deck(&self) -> Option<&Datasette> {
+        match &self.machine {
+            Some(m) => m.deck(),
+            None => self.deck.as_ref(),
+        }
+    }
+
+    /// The datasette for its keys and its cassette.
+    pub fn deck_mut(&mut self) -> Option<&mut Datasette> {
+        self.deck_slot().as_mut()
+    }
+
+    /// No contact of the cassette port on `net` reaches the board.
+    fn tape_lost(&self, net: &str) -> bool {
+        let (lost, all) = self.lost_contacts(net);
+        all > 0 && lost == all
+    }
+
+    /// The program running now holds the motor bit P5 low.
+    fn calls_tape_motor(&self) -> bool {
+        self.machine.as_ref().is_some_and(Machine::calls_tape_motor)
+    }
+
     /// The running machine, if the CPU runs a cartridge program.
     pub fn machine(&self) -> Option<&Machine> {
         self.machine.as_ref()
@@ -509,6 +728,24 @@ impl Simulation {
     /// Advance the running machine by `cycles` CPU cycles (about 1 MHz).
     /// Time passes for the parts' temperatures too, with the power on or off.
     pub fn run(&mut self, cycles: u64) {
+        if self.powered && self.machine.is_none() {
+            // Up to the moment /RES is released, then on with the CPU.
+            let held = self
+                .reset_cycles()
+                .map_or(0, |at| at.saturating_sub(self.on_cycles));
+            if held > 0 && held <= cycles {
+                self.pass(held);
+                self.start_cpu();
+                return self.pass(cycles - held);
+            }
+        }
+        self.pass(cycles);
+    }
+
+    fn pass(&mut self, cycles: u64) {
+        if self.powered {
+            self.on_cycles += cycles;
+        }
         for m in [&mut self.machine, &mut self.reference]
             .into_iter()
             .flatten()
@@ -517,6 +754,13 @@ impl Simulation {
         }
         if let Some(d) = &mut self.drive {
             d.step(cycles, Pulls::default());
+        }
+        // Without a running CPU nothing holds the motor back.
+        if self.powered && self.deck.is_some() {
+            let motor = self.tape_motor() == TapeMotor::AlwaysOn;
+            if let Some(d) = &mut self.deck {
+                d.step(cycles, motor);
+            }
         }
         self.heat_cycles += cycles;
         while self.heat_cycles >= HEAT_STEP_CYCLES {
@@ -685,8 +929,12 @@ impl Simulation {
             })
             .is_none_or(alive)
             && !self.serial_socket_cut();
+        w.tape_motor = self.tape_motor();
+        w.tape_sense = !self.tape_lost("CASS_SENSE");
+        w.tape_read = !self.tape_lost("CASS_READ");
         w.harness = self.harness;
         w.sid_filter = self.sid_filter_caps();
+        w.sid_model = self.sid_model();
         w
     }
 
@@ -708,6 +956,9 @@ impl Simulation {
     /// Boards without them modelled get the nominal value.
     pub fn sid_filter_caps(&self) -> [FilterCap; 2] {
         let mut out = [FilterCap::NOMINAL; 2];
+        if self.sid_filters_itself() {
+            return out;
+        }
         let Some(sid) = self.board.components_of(ComponentKind::Sid).next() else {
             return out;
         };
@@ -771,6 +1022,9 @@ impl Simulation {
     /// their rated value and no leakage below 1 MOhm (which at 22 nF would
     /// already bend the lowest cutoffs).
     fn sid_filter_ok(&self) -> bool {
+        if self.sid_filters_itself() {
+            return true;
+        }
         let Some(sid) = self.board.components_of(ComponentKind::Sid).next() else {
             return true;
         };
@@ -806,7 +1060,9 @@ impl Simulation {
         self.faults
             .iter()
             .filter_map(|f| match f {
-                Fault::ColdJoint { component, pin } | Fault::OpenTrace { component, pin }
+                Fault::ColdJoint { component, pin }
+                | Fault::DirtyContact { component, pin }
+                | Fault::OpenTrace { component, pin }
                     if *component == c.designator =>
                 {
                     c.pin(*pin).and_then(|p| bit(&p.net))
@@ -833,9 +1089,9 @@ impl Simulation {
                 } => (component, pin, level),
                 // A data leg off its pad: the bit is never driven or seen;
                 // NMOS inputs and the bus read it as 1.
-                Fault::ColdJoint { component, pin } | Fault::OpenTrace { component, pin } => {
-                    (component, pin, &PinLevel::High)
-                }
+                Fault::ColdJoint { component, pin }
+                | Fault::DirtyContact { component, pin }
+                | Fault::OpenTrace { component, pin } => (component, pin, &PinLevel::High),
                 _ => continue,
             };
             if *component != c.designator {
@@ -861,6 +1117,7 @@ impl Simulation {
         self.faults
             .retain(|f| f.component() != designator || f.in_board());
         self.removed.remove(designator);
+        self.alternatives.remove(designator);
         self.events
             .push(format!("{designator} replaced with a known good part"));
         Ok(())
@@ -873,6 +1130,9 @@ impl Simulation {
             Some(c) if c.kind == ComponentKind::Connector => Err(format!(
                 "{designator} is a connector: it stays on the board"
             )),
+            Some(_) if self.covered(designator) => {
+                Err(MeasureError::Covered(designator.to_string()).to_string())
+            }
             Some(_) => Ok(()),
         }
     }
@@ -917,12 +1177,16 @@ impl Simulation {
             self.events.push(format!("socket fitted for {designator}"));
         }
         self.removed.remove(designator);
-        if !was_socketed && !plugged {
-            // Every leg gets fresh solder.
-            self.faults
-                .retain(|f| f.component() != designator || !matches!(f, Fault::ColdJoint { .. }));
+        if !plugged {
+            // Every leg gets fresh solder, or plugging in wipes the contacts.
+            self.faults.retain(|f| {
+                f.component() != designator
+                    || !(matches!(f, Fault::DirtyContact { .. })
+                        || !was_socketed && matches!(f, Fault::ColdJoint { .. }))
+            });
         }
         if how.new_part {
+            self.alternatives.remove(designator);
             self.faults
                 .retain(|f| f.component() != designator || f.in_board());
             self.events
@@ -947,7 +1211,9 @@ impl Simulation {
             return Err(format!("{designator} is still in the board"));
         }
         let own = self.faults.iter().filter(|f| {
-            f.component() == designator && !f.in_board() && !matches!(f, Fault::ColdJoint { .. })
+            f.component() == designator
+                && !f.in_board()
+                && !matches!(f, Fault::ColdJoint { .. } | Fault::DirtyContact { .. })
         });
         let mut other = Simulation::new(self.board.clone(), own.cloned().collect());
         other.set_power(true);
@@ -1022,7 +1288,10 @@ impl Simulation {
             self.has_fault(&c.designator, |f| {
                 matches!(
                     f,
-                    Fault::StuckPin { .. } | Fault::ColdJoint { .. } | Fault::OpenTrace { .. }
+                    Fault::StuckPin { .. }
+                        | Fault::ColdJoint { .. }
+                        | Fault::DirtyContact { .. }
+                        | Fault::OpenTrace { .. }
                 )
             })
         })
@@ -1077,11 +1346,11 @@ impl Simulation {
         st
     }
 
-    /// Voltage of an RC timing net: a capacitor with a `pullup_ohms` param
-    /// charged from +5 V (250469: C43 via RP3, power-on reset). Only the
-    /// settled value counts here: a healthy or dried capacitor ends at +5 V,
-    /// a leaky one forms a divider with the pull-up, a shorted one holds 0 V.
-    fn rc_volts(&self, net: &str) -> Option<f32> {
+    /// An RC timing net: a capacitor with a `pullup_ohms` param charged from
+    /// +5 V (250469: C43 via RP3, power-on reset). Gives the voltage it ends
+    /// at and the time constant in seconds. A leaky capacitor forms a divider
+    /// with the pull-up, a dried one charges faster, a shorted one holds 0 V.
+    fn rc_curve(&self, net: &str) -> Option<(f32, f32)> {
         let c = self
             .board
             .components_of(ComponentKind::Capacitor)
@@ -1092,14 +1361,43 @@ impl Simulation {
             })?;
         let v5 = if self.powered { self.rail("+5V") } else { 0.0 };
         let caps = self.caps_on(net);
-        Some(if caps.short {
-            0.0
-        } else if caps.leak_s > 0.0 {
-            let r = 1.0 / caps.leak_s;
-            v5 * r / (c.param("pullup_ohms", 0.0) + r)
+        if caps.short {
+            return Some((0.0, 0.0));
+        }
+        let pullup = c.param("pullup_ohms", 0.0);
+        // Leakage in parallel with the pull-up, as the capacitor sees it.
+        let r = pullup / (1.0 + pullup * caps.leak_s);
+        Some((v5 * r / pullup.max(f32::EPSILON), r * caps.uf * 1e-6))
+    }
+
+    /// Voltage of an RC timing net `s` seconds after the power came on. It
+    /// starts at 0 V: with the power off it empties back through the pull-up.
+    fn rc_volts_at(&self, net: &str, s: f32) -> Option<f32> {
+        let (end, tau) = self.rc_curve(net)?;
+        Some(if tau > 0.0 {
+            end * (1.0 - (-s.max(0.0) / tau).exp())
         } else {
-            v5
+            end
         })
+    }
+
+    fn rc_volts(&self, net: &str) -> Option<f32> {
+        self.rc_volts_at(net, self.on_cycles as f32 / crate::sid::PAL_CLOCK_HZ as f32)
+    }
+
+    /// Cycles from power-on until C43 is charged to the threshold of the
+    /// Schmitt trigger, which releases /RES: about 0.3 s with good parts.
+    /// `None`: it never gets there. Boards without the RC net: 0.
+    fn reset_cycles(&self) -> Option<u64> {
+        let Some((end, tau)) = self.rc_curve("RESET_RC") else {
+            return Some(0);
+        };
+        if end < LS14_VT_PLUS {
+            return None;
+        }
+        let s = -tau * (1.0 - LS14_VT_PLUS / end).ln();
+        // One cycle more, so that rounding cannot leave it just below.
+        Some((f64::from(s) * crate::sid::PAL_CLOCK_HZ).ceil() as u64 + 32)
     }
 
     fn apply_power_on_damage(&mut self) {
@@ -1187,6 +1485,21 @@ impl Simulation {
                     (false, _, _) => net.typical(),
                 };
                 v.insert(net.name.clone(), volts);
+            }
+        }
+        // Through the power connector: both ends of the 9 V winding are
+        // needed, of the two +5 V contacts one is enough.
+        for psu in self.board.components_of(ComponentKind::PowerSupply) {
+            for p in &psu.pins {
+                let (lost, all) = self.lost_contacts(&p.net);
+                let cut = match self.board.net(&p.net).map(|n| n.kind) {
+                    Some(NetKind::Ac) => lost > 0,
+                    Some(NetKind::Dc) => all > 0 && lost == all,
+                    _ => false,
+                };
+                if cut {
+                    v.insert(p.net.clone(), 0.0);
+                }
             }
         }
         // Power chain parts, in dependency order: iterate to a fixpoint
@@ -1366,8 +1679,9 @@ impl Simulation {
 
     /// A grounded-emitter NPN switch (Q2 on 250469) with its collector on
     /// `net` shorts the zener reference there to ground while it conducts.
-    /// Its base follows a CPU port bit; simplification: the bit reads high
-    /// (switch on) while the CPU is alive and powered.
+    /// Its base follows a CPU port bit; the bit reads high (switch
+    /// on) while the CPU is alive and powered, until a program calls the
+    /// datasette's motor.
     fn base_pulled_low(&self, net: &str, v: &HashMap<String, f32>) -> bool {
         self.board.components_of(ComponentKind::Npn).any(|q| {
             let on_net = q.pin_named("C").is_some_and(|p| p.net == net)
@@ -1379,8 +1693,24 @@ impl Simulation {
             }
             let base = q.pin_named("B").map_or("", |p| p.net.as_str());
             self.is_short(&q.designator)
-                || (self.cpu_port_high(v) && !self.resistor_open("CASS_MOTOR_CTL", base))
+                || (self.cpu_port_high(v)
+                    && !self.calls_tape_motor()
+                    && !self.resistor_open("CASS_MOTOR_CTL", base))
         })
+    }
+
+    /// The transistor on `net` (Q2 on 250469) lets the CPU switch the motor
+    /// off again.
+    fn motor_switch_works(&self, net: &str, v: &HashMap<String, f32>) -> bool {
+        self.cpu_port_high(v)
+            && self.board.components_of(ComponentKind::Npn).any(|q| {
+                q.pin_named("C").is_some_and(|p| p.net == net)
+                    && !self.is_open(&q.designator)
+                    && !self.resistor_open(
+                        "CASS_MOTOR_CTL",
+                        q.pin_named("B").map_or("", |p| p.net.as_str()),
+                    )
+            })
     }
 
     fn cpu_port_high(&self, v: &HashMap<String, f32>) -> bool {
@@ -1448,7 +1778,10 @@ impl Simulation {
                     });
                 }
             }
-            if let Fault::ColdJoint { pin: n, .. } | Fault::OpenTrace { pin: n, .. } = f {
+            if let Fault::ColdJoint { pin: n, .. }
+            | Fault::DirtyContact { pin: n, .. }
+            | Fault::OpenTrace { pin: n, .. } = f
+            {
                 if *n == pin.number {
                     return Some(LogicLevel::Floating);
                 }
@@ -1467,16 +1800,16 @@ impl Simulation {
     /// and the CPU never starts. A dead U22 lets the pull-up win. Boards
     /// without these nets have no modelled reset and are always released.
     fn reset_level(&self) -> LogicLevel {
-        let schmitt = self
-            .logic_driver("RESET_N", || self.schmitt_out())
-            .unwrap_or(LogicLevel::Low);
-        match self.logic_driver("RESET", || {
-            if schmitt == LogicLevel::Low {
-                LogicLevel::High
-            } else {
-                LogicLevel::Low
-            }
-        }) {
+        self.reset_level_if(self.reset_rc_level() == LogicLevel::High)
+    }
+
+    /// /RES with C43 charged above the Schmitt threshold, or not yet.
+    fn reset_level_if(&self, charged: bool) -> LogicLevel {
+        let held = match self.schmitt_if(charged) {
+            LogicLevel::Low => LogicLevel::High,
+            _ => LogicLevel::Low,
+        };
+        match self.logic_driver("RESET", || held) {
             // Open collector: an undriven output is pulled up (RP6).
             None | Some(LogicLevel::Floating) | Some(LogicLevel::High) => LogicLevel::High,
             Some(l) => l,
@@ -1492,12 +1825,15 @@ impl Simulation {
         }
     }
 
-    /// U23 pin 6, the inverted RC level.
-    fn schmitt_out(&self) -> LogicLevel {
-        match self.reset_rc_level() {
-            LogicLevel::Low => LogicLevel::High,
-            _ => LogicLevel::Low,
-        }
+    /// U23 pin 6, the inverted RC level. Low on a board without the chip.
+    fn schmitt_if(&self, charged: bool) -> LogicLevel {
+        let out = if charged {
+            LogicLevel::Low
+        } else {
+            LogicLevel::High
+        };
+        self.logic_driver("RESET_N", || out)
+            .unwrap_or(LogicLevel::Low)
     }
 
     fn reset_released(&self) -> bool {
@@ -1532,6 +1868,9 @@ impl Simulation {
     }
 
     pub fn screen(&self) -> Screen {
+        if self.powered && self.vic_running() && !self.tv_gets().0 {
+            return Screen::NoSignal; // lost in the modulator
+        }
         if let Some(m) = &self.machine {
             if self.cartridge.is_some() {
                 return Screen::Emulated;
@@ -1624,6 +1963,7 @@ impl Simulation {
             keyboard: self.keyboard_ok(),
             disk: self.disk_ok(),
             tape: self.tape_motor(),
+            colour: !self.powered || self.tv_gets().1,
         }
     }
 
@@ -1650,10 +1990,15 @@ impl Simulation {
         };
         let v = self.voltages();
         let volts = |net: &str| v.get(net).copied().unwrap_or(0.0);
-        if volts(out) > 1.0 {
+        let net = |n: &str| driver.pin_named(n).map_or("", |p| p.net.as_str());
+        // The motor may just run because the program wants it to.
+        let held = self.is_short(&driver.designator) || !self.motor_switch_works(net("B"), &v);
+        if volts(out) > 1.0 && (held || !self.calls_tape_motor()) {
             return TapeMotor::AlwaysOn;
         }
-        let net = |n: &str| driver.pin_named(n).map_or("", |p| p.net.as_str());
+        if self.tape_lost(out) {
+            return TapeMotor::Dead;
+        }
         let reference = self
             .board
             .components_of(ComponentKind::Zener)
@@ -1733,11 +2078,16 @@ impl Simulation {
                 }
             }
             "AUD_OUT" => self.audio_out_level(),
-            "PHI2" if self.cpu_running() => LogicLevel::Pulsing,
+            // The CPU passes its clock on during reset, too.
+            "PHI2" if self.vic_running() && self.works(ComponentKind::Cpu) => LogicLevel::Pulsing,
             "PHI0" | "PHI2" => LogicLevel::Low,
             "RESET" | "EXTRES" => self.reset_level(),
             "CASS_MOTOR_CTL" | "Q2_BASE" if self.cpu_port_high(&self.voltages()) => {
-                LogicLevel::High
+                if self.calls_tape_motor() {
+                    LogicLevel::Low
+                } else {
+                    LogicLevel::High
+                }
             }
             "CASS_MOTOR_CTL" | "Q2_BASE" => LogicLevel::Floating,
             // Pulled up by RP5 (and set high by the KERNAL); power LED via R5.
@@ -1759,9 +2109,7 @@ impl Simulation {
                 })
                 .unwrap_or(LogicLevel::Floating),
             "RESET_RC" => self.reset_rc_level(),
-            "RESET_N" => self
-                .logic_driver("RESET_N", || self.schmitt_out())
-                .unwrap_or(LogicLevel::Floating),
+            "RESET_N" => self.schmitt_if(self.reset_rc_level() == LogicLevel::High),
             n if is_bus_line(n) => {
                 if self.cpu_running() {
                     LogicLevel::Pulsing
@@ -1814,10 +2162,18 @@ impl Simulation {
         if self.is_removed(designator) {
             return Err(MeasureError::Removed(designator.to_string()));
         }
+        if self.covered(designator) {
+            return Err(MeasureError::Covered(designator.to_string()));
+        }
         let p = c
             .pin(pin)
             .ok_or_else(|| MeasureError::NoSuchPin(designator.to_string(), pin))?;
-        if self.has_cold_joint(designator, pin) {
+        // On a connector the probe touches the board's side of a dirty contact.
+        let off_net = self.faults.iter().any(|f| {
+            f.cuts(designator, pin)
+                && !(c.kind == ComponentKind::Connector && matches!(f, Fault::DirtyContact { .. }))
+        });
+        if off_net {
             return Ok(cold_node(designator, pin));
         }
         Ok(p.net.clone())
@@ -1844,8 +2200,10 @@ impl Simulation {
         if self.is_removed(designator) {
             return Err(format!("{designator} is out of the board"));
         }
-        let was = self.has_cold_joint(designator, pin);
-        self.faults.retain(|f| !f.cuts(designator, pin));
+        // Not past a dirty contact: that one lies outside the solder joint.
+        let mends = |f: &Fault| f.cuts(designator, pin) && !matches!(f, Fault::DirtyContact { .. });
+        let was = self.faults.iter().any(mends);
+        self.faults.retain(|f| !mends(f));
         self.events
             .push(format!("wire bridge on {designator} pin {pin}"));
         Ok(was)
@@ -2010,7 +2368,7 @@ impl Simulation {
                         add(&p.name, &g.name, CHIP_SHORT_OHMS);
                     }
                 }
-                ComponentKind::Zener if short => add("A", "K", SHORT_OHMS),
+                ComponentKind::Zener | ComponentKind::Diode if short => add("A", "K", SHORT_OHMS),
                 ComponentKind::Npn if short => add("C", "E", SHORT_OHMS),
                 ComponentKind::BridgeRectifier if short => {
                     add("AC", "+", SHORT_OHMS);
@@ -2060,6 +2418,7 @@ impl Simulation {
                     // Zener voltages within the meter's range read backwards.
                     add("K", "A", c.param("vz", f32::MAX));
                 }
+                ComponentKind::Diode => add("A", "K", SIGNAL_DIODE_VF),
                 ComponentKind::Npn => {
                     add("B", "E", c.param("vbe", 0.65));
                     add("B", "C", c.param("vbe", 0.65) - 0.02);
@@ -2378,8 +2737,9 @@ mod tests {
             component: "C58".into(),
             ohms: 220.0,
         }]);
+        // In parallel with the 8.9 k of bias resistors in the modulator.
         let r = s.measure_ohms_to_gnd("C58", 1).unwrap().unwrap();
-        assert!((r - 220.0).abs() < 1.0, "{r}");
+        assert!((r - 214.7).abs() < 1.0, "{r}");
         assert_eq!(
             sim(vec![]).measure_ohms_to_gnd("C58", 1),
             Err(MeasureError::Powered)
@@ -2446,7 +2806,7 @@ mod tests {
             let mut s = off(faults);
             s.insert_cartridge(Cartridge::diagnostic()).unwrap();
             s.set_power(true);
-            s.run(250 * crate::machine::CYCLES_PER_FRAME);
+            s.run(265 * crate::machine::CYCLES_PER_FRAME);
             s.take_audio().iter().filter(|x| x.abs() > 0.05).count()
         };
         assert!(loud(vec![]) > 1000);
@@ -2805,7 +3165,7 @@ mod tests {
         let mut s = Simulation::new(builtin::board("250469").unwrap(), faults);
         s.insert_cartridge(Cartridge::diagnostic()).unwrap();
         s.set_power(true);
-        s.run(frames * crate::machine::CYCLES_PER_FRAME);
+        s.run(s.reset_cycles().unwrap_or(0) + frames * crate::machine::CYCLES_PER_FRAME);
         s
     }
 
@@ -3259,7 +3619,9 @@ mod tests {
         }]);
         assert_eq!(s.probe_logic("U23", 6).unwrap(), LogicLevel::Floating);
         assert_eq!(s.probe_logic("U6", 40).unwrap(), LogicLevel::Low);
-        assert_eq!(s.probe_logic("U6", 39).unwrap(), LogicLevel::Low);
+        // Its clock goes through, but it fetches nothing.
+        assert_eq!(s.probe_logic("U6", 39).unwrap(), LogicLevel::Pulsing);
+        assert_eq!(s.probe_logic("U6", 7).unwrap(), LogicLevel::Floating);
         assert_eq!(s.screen(), Screen::Black);
 
         // Reset driver output stuck low: same symptom, U23 itself is fine.
@@ -3291,7 +3653,8 @@ mod tests {
 
     #[test]
     fn healthy_capacitors_keep_the_designed_rails() {
-        let s = sim(vec![]);
+        let mut s = sim(vec![]);
+        s.run(5_000_000); // C43 takes a few seconds for the last bit
         assert!(approx(dc(&s, "C63", 1), 11.38));
         assert!(approx(dc(&s, "C66", 1), 22.56));
         assert!(approx(dc(&s, "C43", 1), 5.05));
@@ -3380,6 +3743,71 @@ mod tests {
         assert_eq!(s.audio(), Audio::Ok);
     }
 
+    /// Seconds /RES stays low after the power comes on.
+    fn reset_pulse(faults: Vec<Fault>) -> f64 {
+        let mut s = off(faults);
+        s.set_power(true);
+        let mut ms = 0;
+        while s.probe_logic("U6", 40).unwrap() == LogicLevel::Low && ms < 2000 {
+            assert!(s.machine().is_none(), "the CPU waits for /RES");
+            s.run(985);
+            ms += 1;
+        }
+        f64::from(ms) / 1000.0
+    }
+
+    #[test]
+    fn reset_is_low_first_and_then_settles() {
+        // C43 220 uF over 3.3 k to 1.7 V: 0.3 s.
+        let good = reset_pulse(vec![]);
+        assert!((0.25..0.35).contains(&good), "{good} s");
+        // Dried to a tenth: a tenth of the time.
+        let dried = reset_pulse(vec![Fault::Dried {
+            component: "C43".into(),
+            remaining: 0.1,
+        }]);
+        assert!((0.02..0.05).contains(&dried), "{dried} s");
+        // A little leakage: later.
+        let leaky = reset_pulse(vec![Fault::Leaky {
+            component: "C43".into(),
+            ohms: 2_500.0,
+        }]);
+        assert!(leaky > good && leaky < 2.0, "{leaky} s");
+        // Dead U23: never.
+        assert_eq!(
+            reset_pulse(vec![Fault::Dead {
+                component: "U23".into()
+            }]),
+            2.0
+        );
+    }
+
+    #[test]
+    fn scope_keeps_the_power_on_reset() {
+        let mut s = off(vec![]);
+        s.set_power(true);
+        // At once: the pin is low and the capacitor empty, the clock runs.
+        assert!(dc(&s, "U6", 40) < 0.2 && dc(&s, "U23", 5) < 0.1);
+        assert_eq!(s.probe_logic("U6", 39).unwrap(), LogicLevel::Pulsing);
+        s.settle();
+        assert!(dc(&s, "U23", 5) > 4.5);
+        // One second across, long after: low, then high, no way back.
+        let t = s.scope("U6", 40, 1.0, 100).unwrap();
+        let rise = t.iter().position(|c| c.1 > 4.0).unwrap();
+        assert!((38..=42).contains(&rise), "{rise}");
+        assert!(t[..rise].iter().all(|c| c.1 < 0.5));
+        assert!(t[rise + 1..].iter().all(|c| c.0 > 4.0));
+        // The capacitor charges in a curve; U23 pin 6 is the inverse.
+        let rc = s.scope("U23", 5, 1.0, 100).unwrap();
+        assert!(rc.windows(2).all(|w| w[1].1 >= w[0].1));
+        assert!((1.4..2.0).contains(&rc[rise].1), "{}", rc[rise].1);
+        let n = s.scope("U23", 6, 1.0, 100).unwrap();
+        assert!(n[rise - 5].0 > 4.0 && n[rise + 5].1 < 0.5);
+        // A fast timebase shows the present: high.
+        let fast = s.scope("U6", 40, 1e-3, 50).unwrap();
+        assert!(fast.iter().all(|c| c.0 > 4.0));
+    }
+
     #[test]
     fn reset_capacitor_faults() {
         // Shorted C43: U23 sees 0 V and keeps /RES low.
@@ -3414,6 +3842,85 @@ mod tests {
             assert_eq!(s.probe_logic("U6", 40).unwrap(), LogicLevel::High);
             assert_eq!(s.screen(), Screen::Ready);
         }
+    }
+
+    /// The datasette (#139): PLAY pulls the sense line, the KERNAL switches
+    /// the motor on, the tape's pulses reach /FLAG.
+    #[test]
+    fn the_tape_turns_when_play_is_down() {
+        let play = |faults| {
+            let mut s = sim(faults);
+            s.set_power(true);
+            s.settle();
+            s.connect_deck(crate::disk_tools::tape());
+            s.run(100_000);
+            let idle = s.deck().unwrap().position();
+            s.deck_mut().unwrap().set_play(true);
+            s.run(2_100_000); // the probe remembers a while
+            (s, idle)
+        };
+        let (mut s, idle) = play(vec![]);
+        assert_eq!(idle, 0.0);
+        assert!(s.deck().unwrap().turning());
+        assert_eq!(s.tape_motor(), TapeMotor::Ok);
+        assert!(dc(&s, "Q1", 1) > 5.0, "the motor has its supply");
+        assert_eq!(s.probe_logic("CN3", 6).unwrap(), LogicLevel::Low);
+        assert_eq!(s.probe_logic("CN3", 4).unwrap(), LogicLevel::Pulsing);
+        assert_eq!(s.probe_logic("U6", 24).unwrap(), LogicLevel::Low);
+        assert_eq!(s.screen(), Screen::Ready);
+        s.deck_mut().unwrap().set_play(false);
+        s.run(100_000);
+        assert_eq!(dc(&s, "Q1", 1), 0.0, "STOP: the motor is off again");
+        s.set_power(false);
+        assert!(!s.deck().unwrap().turning(), "it survives the power switch");
+        // No motor supply: the key goes down, nothing moves.
+        let open = |c: &str| {
+            vec![Fault::Open {
+                component: c.into(),
+            }]
+        };
+        let (s, _) = play(open("Q1"));
+        assert_eq!(s.deck().unwrap().position(), 0.0);
+        // The motor that never stops still needs PLAY to move the tape.
+        let (s, idle) = play(open("Q2"));
+        assert!(idle == 0.0 && s.deck().unwrap().turning());
+        assert_eq!(s.tape_motor(), TapeMotor::AlwaysOn);
+    }
+
+    #[test]
+    fn a_joystick_pulls_its_port_lines() {
+        let up = |faults: Vec<Fault>, port: u8, pin: (&str, u8)| {
+            let mut s = sim(faults);
+            s.set_power(true);
+            s.settle();
+            s.set_joystick(port, 0b10001); // up and fire
+            s.run(2_100_000);
+            let held = s.probe_logic(pin.0, pin.1).unwrap();
+            s.set_joystick(port, 0);
+            s.run(2_100_000);
+            (held, s.probe_logic(pin.0, pin.1).unwrap())
+        };
+        // Port 1: nobody else pulls the rows of the keyboard.
+        assert_eq!(
+            up(vec![], 1, ("CN9", 6)),
+            (LogicLevel::Low, LogicLevel::High)
+        );
+        assert_eq!(
+            up(vec![], 1, ("CN9", 1)),
+            (LogicLevel::Low, LogicLevel::High)
+        );
+        assert_eq!(up(vec![], 1, ("CN9", 2)).0, LogicLevel::High);
+        // Port 2 shares its lines with the keyboard scan.
+        assert_eq!(
+            up(vec![], 2, ("CN8", 6)),
+            (LogicLevel::Low, LogicLevel::Pulsing)
+        );
+        // Without ground at the plug the switches do nothing.
+        let lost = vec![Fault::ColdJoint {
+            component: "CN9".into(),
+            pin: 8,
+        }];
+        assert_eq!(up(lost, 1, ("CN9", 6)).0, LogicLevel::High);
     }
 
     #[test]

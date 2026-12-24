@@ -16,6 +16,12 @@ func check(cond: bool, what: String) -> void:
 		printerr("  FAIL ", what)
 
 
+## Let the power-on reset pass (0.3 s): then the CPU runs.
+func out_of_reset(b: RepairBench) -> void:
+	for i in 18:
+		b.run_frame()
+
+
 func bench_has_cart(scene: Node) -> bool:
 	return scene.bench.has_cart()
 
@@ -43,7 +49,9 @@ func _initialize() -> void:
 	b.set_power(false)
 	check(b.replace("U8") == "", "replace U8 powered off")
 	b.set_power(true)
-	check(b.is_running(), "the 6510 runs our KERNAL")
+	check(not b.is_running() and b.probe_logic("U6", 40) == "low", "/RES is low right after power-on")
+	out_of_reset(b)
+	check(b.is_running() and b.probe_logic("U6", 40) == "high", "/RES is high: the 6510 runs our KERNAL")
 	b.boot()
 	check(b.screen() == "ready", "READY after replacing PLA: " + b.screen())
 	check(b.probe_logic("U4", 22) == "pulsing", "KERNAL /CS pulses while the KERNAL runs")
@@ -72,7 +80,7 @@ func _initialize() -> void:
 
 	b.load_case("007_shorted_sid_supply_cap")
 	check(b.measure_ohms("C66", 1) < 1.0, "shorted C66 reads ~0 ohm to GND")
-	check(is_inf(b.measure_ohms("C58", 1)), "+5V to GND reads OL")
+	check(b.measure_ohms("C58", 1) > 5000.0, "+5V to GND: only the bias resistors in the modulator")
 	var d: PackedFloat64Array = b.measure_diode("Q2", 3)
 	check(d[0] > 0.5 and d[0] < 0.75 and d[1] > 1.4, "Q2 base-emitter junction in the diode test")
 	d = b.measure_diode("U6", 30)
@@ -107,7 +115,7 @@ func _initialize() -> void:
 		b.load_case(c)
 		b.insert_diag_cart()
 		b.set_power(true)
-		for i in 250:
+		for i in 268:
 			b.run_frame()
 		var loud := 0
 		for x in b.take_audio():
@@ -133,6 +141,7 @@ func _initialize() -> void:
 	check(b.insert_diag_cart() == "", "plug diagnostic cartridge")
 	b.set_power(true)
 	check(b.insert_diag_cart() != "", "cartridge refused while powered")
+	out_of_reset(b)
 	check(b.screen() == "emulated", "cartridge program drives the TV: " + b.screen())
 	for i in 20:
 		b.run_frame()
@@ -171,6 +180,8 @@ func _initialize() -> void:
 	var scene: Node = load("res://scenes/main.tscn").instantiate()
 	scene.settings_path = "user://test_settings.cfg"  # not the player's own
 	DirAccess.remove_absolute(scene.settings_path)
+	scene.save_path = "user://test_progress.cfg"
+	DirAccess.remove_absolute(scene.save_path)
 	root.add_child(scene)
 	await process_frame
 	await process_frame
@@ -191,8 +202,9 @@ func _initialize() -> void:
 	scene.ui.cart.button_pressed = true
 	check(scene.bench.cart_kind() == "diag", "diag cart back in")
 	scene.ui.power.button_pressed = true
+	out_of_reset(scene.bench)
 	await process_frame
-	await process_frame
+	scene._process(0.02)
 	check(scene.tv_texture != null, "TV shows the emulated picture")
 	check(scene.audio_player != null and scene.audio_player.playing, "speaker stream plays")
 	scene._push_audio()
@@ -424,15 +436,41 @@ func _initialize() -> void:
 		if job.get("id", "") == f.get_slice(":", 0):
 			scene._select(f.get_slice(":", 1))
 			scene._on_replace()
-	scene._on_evaluate()
+	if job.get("id", "") == "063_tape_wont_turn":
+		scene.bench.clean_contacts("CN3")
+	_give_back(scene)
 	check(not scene.job_hidden and scene.ui.title.text == job.get("title", ""),
 		"fixed random job reveals the case: " + scene.ui.title.text)
 	check(scene.ui.log.text.contains(job.get("id", "?")), "log names the case: " + scene.ui.log.text)
 
+	# Contact cleaner (#146): from the can on the table, on a connector or a socket.
+	scene._load_case("063_tape_wont_turn")
+	var before_spray: int = scene.bench.effort().spent
+	scene._use_instrument("contact")
+	check(scene.clean_tool == "contact" and scene.clean_node != null, "a click on the can takes it")
+	scene._on_clean_contacts("U6")
+	check(scene.ui.log.text.contains("soldered") and scene.bench.effort().spent == before_spray, "no contacts on a soldered chip")
+	var edge: Node3D = scene.component_nodes["CN3"].get_parent()
+	scene.camera.global_position = edge.global_position + Vector3(0, 0.15, 0.02)
+	scene.camera.look_at(edge.global_position)
+	await physics_frame
+	await physics_frame
+	scene._clean_press(scene.camera.unproject_position(edge.global_position))
+	scene._stop_wiping()
+	check(scene.bench.effort().spent == before_spray + 2, "2 points: " + scene.ui.log.text)
+	check(scene.bench.evaluate() == "fixed", "the cassette port has contact again")
+	scene._put_tools_away()
+	check(scene.clean_tool == "", "Escape puts the can back")
+	scene._load_case("061_sid_in_a_socket")
+	check(scene.bench.is_socketed("U9") and scene.footprint_nodes["U9"].socket.visible, "this SID came in a socket")
+	scene._on_clean_contacts("U9")
+	check(scene.bench.evaluate() == "fixed", "the socket is clean")
+	scene._update_camera()
+
 	# The serial and cassette ports have their own symptoms.
 	scene._load_case("047_wobbly_socket")
 	scene.ui.power.button_pressed = true
-	scene.bench.wait(2.0)
+	scene.bench.wait(2.5)
 	scene._refresh()
 	check(scene.ui.sym_disk.text == "DEVICE NOT PRESENT", "disk symptom: " + scene.ui.sym_disk.text)
 	check(scene.ui.sym_tape.text == "ok", "tape symptom: " + scene.ui.sym_tape.text)
@@ -443,7 +481,7 @@ func _initialize() -> void:
 	check(scene.bench.evaluate() == "fixed", "the socket's pin is resoldered: " + scene.ui.log.text)
 	scene._load_case("049_runaway_tape")
 	scene.ui.power.button_pressed = true
-	scene.bench.wait(2.0)
+	scene.bench.wait(2.5)
 	scene._refresh()
 	check(scene.ui.sym_tape.text == "NEVER STOPS", "tape symptom: " + scene.ui.sym_tape.text)
 	check(scene.ui.sym_disk.text == "ok", "disk symptom: " + scene.ui.sym_disk.text)
@@ -466,7 +504,7 @@ func _initialize() -> void:
 			scene.ui.pin_select.select(i)
 	scene._on_reflow()
 	check(scene.ui.log.text.contains("resoldered"), "resolder: " + scene.ui.log.text)
-	scene._on_evaluate()
+	_give_back(scene)
 	check(scene.ui.log.text.contains("Case closed"),
 		"cold joint fixed by resoldering: " + scene.ui.log.text)
 
@@ -478,7 +516,7 @@ func _initialize() -> void:
 			scene.ui.pin_select.select(i)
 	scene._on_bridge()
 	check(scene.ui.log.text.contains("Wire bridge"), "bridge: " + scene.ui.log.text)
-	scene._on_evaluate()
+	_give_back(scene)
 	check(scene.ui.log.text.contains("Case closed"), "broken trace fixed by a wire: " + scene.ui.log.text)
 
 	# Hover highlight (#42): soft glow and a name tag, selection stays amber.
@@ -533,8 +571,10 @@ func _initialize() -> void:
 	scene._load_case("004_char_rom")
 	scene.ui.screen_toggle.button_pressed = true
 	scene.ui.power.button_pressed = true
+	out_of_reset(scene.bench)
 	for i in 3:
 		await process_frame
+		scene._process(0.02)
 	check(scene.ui.screen_panel.visible and scene.ui.screen_pic.texture == scene.tv_texture
 		and scene.tv_texture != null, "screen panel shows the emulated picture")
 	scene._show_screen_panel(false)
@@ -605,7 +645,7 @@ func _initialize() -> void:
 	for p in scene.component_data["U6"].pins:
 		if p.name.contains("PHI0") or p.name.contains("Φ0"):
 			phi = p.number
-	scene.ui.timebase.select(4)
+	scene.ui.timebase.select(5)
 	# Clicks on pins (#95), as the ray from above hits them.
 	var click_pin := func(d: String, pin: int) -> void:
 		var at_pin: Vector3 = scene.board_root.global_transform * scene._pin_spot(d, pin, Vector3.INF)
@@ -893,8 +933,19 @@ func _initialize() -> void:
 	scene._load_case("007_shorted_sid_supply_cap")
 	await process_frame
 	check(scene.board_root.get_node_or_null("Dirt") != null, "board has its layer of dust and grime")
-	check(scene.BoardWear.level_for("007_shorted_sid_supply_cap") == scene.BoardWear.level_for(
-		"007_shorted_sid_supply_cap"), "same job, same dirt")
+	# Every job comes in with its own amount of dirt (#145).
+	var mm: Vector2 = scene.bench.board_size_mm()
+	var rolls := range(200).map(func(i: int) -> Dictionary: return scene.BoardWear.roll(i, mm))
+	var dusts := rolls.map(func(r: Dictionary) -> float: return r.dust)
+	check(dusts.min() < 0.12 and dusts.max() > 0.95, "from nearly clean to filthy: %.2f to %.2f" % [dusts.min(), dusts.max()])
+	check(rolls.any(func(r: Dictionary) -> bool: return r.spills.is_empty())
+		and rolls.any(func(r: Dictionary) -> bool: return r.spills.size() > 5), "spills on some boards")
+	check(rolls.all(func(r: Dictionary) -> bool: return r.spills.all(func(q: Dictionary) -> bool:
+		return Rect2(Vector2.ZERO, mm).has_point(q.at))), "all spills on the board")
+	check(scene.BoardWear.roll(5, mm) == rolls[5], "the same seed gives the same dirt")
+	var first_dirt: int = scene.dirt_seed
+	scene._load_case("007_shorted_sid_supply_cap")
+	check(scene.dirt_seed != first_dirt, "the same job again: other dirt")
 	check(scene.stains.has("C66") and scene.stains["C66"].get_meta("kind") == "residue",
 		"shorted C66 shows dried electrolyte")
 	check(not scene.stains.has("U9"), "nothing on a healthy part")
@@ -992,6 +1043,22 @@ func _initialize() -> void:
 		"the black probe on U7, 1 point: " + scene.ui.reading.text)
 	tap.call(face.JACK.black)
 	check(scene.leads.black.part == "" and scene.lead_held == "", "the black lead goes back to GND")
+	# The black probe on the chassis (#132): bare metal is GND and costs nothing.
+	check(scene.leads.black.node != null, "left alone, the black probe hangs on the cartridge port's shield")
+	met = spent.call()
+	tap.call(face.JACK.black)
+	var shield: Node3D = scene.component_nodes["CN6"].get_parent()
+	var can: Vector3 = shield.global_position + Vector3(0.01, 0.2, 0)
+	var steel: Dictionary = scene._ground_under(Vector2.ZERO, scene._hit_ray(can, can - Vector3(0, 0.25, 0)))
+	check(not steel.is_empty(), "the shield of the cartridge port is grounded metal")
+	scene._clip_ground(steel.name, steel.spot)
+	check(scene.leads.black.part == "" and scene.leads.black.node != null and scene._carried == null
+		and scene.ui.black.text.contains("shield"), "the black probe is on the shield: " + scene.ui.black.text)
+	check(spent.call() == met, "GND here or there is the same reading, free")
+	check(scene._ground_under(Vector2.ZERO, {"d": "U7", "pad": ""}).is_empty(), "a chip's plastic is no ground")
+	check(scene.board_model.ground_spots.size() > 8, "screw holes and vias of the ground plane: %d" % scene.board_model.ground_spots.size())
+	tap.call(face.JACK.black)
+	check(scene.leads.black.ground.is_empty() and scene.lead_held == "", "the lead again: back to its usual place")
 	met = spent.call()
 	scene.ui.power.button_pressed = true
 	met = spent.call()
@@ -1111,6 +1178,8 @@ func _initialize() -> void:
 	scene._show_drive()
 	check(not lamp.emission_enabled and green.emission_enabled, "self test over: red light off")
 	check(scene.bench.drive_state().status.begins_with("73"), scene.bench.drive_state().status)
+	_datasette_tests(scene)
+	await _bench_tests(scene)
 	scene._load_case("001_dead_pla")
 	check(not scene.bench.drive_state().connected and not green.emission_enabled, "a new job starts unplugged")
 	st.set_path("disk", save.call("test_disk.d64", fake_basic))
@@ -1185,6 +1254,9 @@ func _initialize() -> void:
 	check(not scene._put_tools_away(), "nothing left to put away")
 
 	await _workspace_tests(scene)
+	await _modulator_tests(scene)
+	await _alternative_tests(scene)
+	await _progress_tests(scene)
 
 	print("%d failure(s)" % failures)
 	quit(1 if failures > 0 else 0)
@@ -1588,3 +1660,266 @@ func _cartridge_tests(scene: Node, st: Node, rom: PackedByteArray) -> void:
 	st.clear_web_carts()
 	check(scene.Cartridges.list(scene.Cartridges.WEB_DIR).is_empty(), "and cleared")
 	DirAccess.remove_absolute(dir)
+
+
+## #135: the job on the bench and the stars outlive the game.
+func _progress_tests(scene: Node) -> void:
+	scene.progress.stars = {"002_blown_fuse": 2}
+	scene._load_case("001_dead_pla")
+	scene.job_hidden = true
+	scene.job_number = 7
+	scene._select("U8")
+	scene._on_remove()
+	scene._on_harness(true)
+	scene._on_petr()
+	scene.readings.push_front("U6 pin 40: 4.98 V DC")
+	scene.cleaning.masks[0].fill(Color(0.5, 0.25, 1.0))
+	check(scene._save_in > 0.0, "a change is saved soon")
+	scene._save_progress()
+	check(scene._save_in == 0.0, "and then there is nothing new to save")
+
+	var next: Node = load("res://scenes/main.tscn").instantiate()
+	next.settings_path = scene.settings_path
+	next.save_path = scene.save_path
+	root.add_child(next)
+	await process_frame
+	check(next.case_id == "001_dead_pla" and next.job_hidden and next.ui.title.text == "Repair job #7",
+		"the job is back and still a secret: " + next.ui.title.text)
+	check(next.ui.case_select.selected == -1, "the list does not give it away")
+	check(next.bench.is_removed("U8") and next.table_parts.has("U8") and not next.component_nodes["U8"].visible,
+		"the PLA still lies on the table")
+	check(next.bench.effort() == scene.bench.effort() and next.bench.effort_log() == scene.bench.effort_log(),
+		"the work log goes on: %s" % next.bench.effort())
+	check(next.bench.has_harness() and next.ui.harness.button_pressed, "the harness stayed in")
+	check(next.ui.petr_says.visible and next.ui.petr_says.text == scene.ui.petr_says.text, "what Petr said")
+	check(next.readings == scene.readings and next.ui.history.text != "", "the old readings")
+	check(next.dirt_seed == scene.dirt_seed and next.dirt == scene.dirt, "the same dirt")
+	check(next.cleaning.left_at(0, Vector2(20, 20)).is_equal_approx(scene.cleaning.left_at(0, Vector2(20, 20))),
+		"cleaned where it was: %s" % next.cleaning.left_at(0, Vector2(20, 20)))
+	check(not next.ui.power.button_pressed, "switched off")
+
+	# Finish it: the stars stay with the case.
+	next._on_harness(false)
+	next._select("U8")
+	next._on_install(true)
+	_give_back(next)
+	check(next.ui.log.text.begins_with("Case closed"), "a saved job can be finished: " + next.ui.log.text)
+	var stars: int = next.bench.effort().stars
+	next._save_progress()
+	next.queue_free()
+	await process_frame
+	scene.progress.load_from(scene.save_path)
+	scene._show_stars()
+	check(scene.progress.stars == {"001_dead_pla": stars, "002_blown_fuse": 2}, "stars: %s" % scene.progress.stars)
+	check(scene.ui.case_select.get_item_text(0).ends_with("★".repeat(stars))
+		and scene.ui.solved.text.begins_with("Solved: 2 of"), "shown in the list: " + scene.ui.solved.text)
+	scene.progress.earned("001_dead_pla", 1)
+	check(scene.progress.stars["001_dead_pla"] == stars, "a worse try does not take stars away")
+
+	# A damaged file: a fresh start, not a crash.
+	var f := FileAccess.open(scene.save_path, FileAccess.WRITE)
+	f.store_string("[job]\nbench=\"nonsense\"\nnumber=\"x\"\n")
+	f.close()
+	scene.progress.load_from(scene.save_path)
+	check(not scene._restore_job() and scene.progress.get_job("number", 0) == 0, "a damaged save is refused")
+	DirAccess.remove_absolute(scene.save_path)
+	scene._load_case("001_dead_pla")
+
+
+## #133: the lid of the RF modulator and the amplifier under it.
+func _modulator_tests(scene: Node) -> void:
+	scene._load_case("068_no_colour_at_all")
+	await physics_frame
+	await physics_frame
+	var click := func(d: String, pin: int) -> Dictionary:
+		var at: Vector3 = scene.board_root.global_transform * scene._pin_spot(d, pin, Vector3.INF)
+		return scene._hit_ray(at + Vector3(0, 0.2, 0), at - Vector3(0, 0.01, 0))
+	check(click.call("M1-Q1", 3).get("d", "") == "M1", "the closed can hides what is in it")
+	check(not scene.component_nodes["M1-Q1"].is_visible_in_tree() and scene._covered("M1-Q1"), "nothing to see either")
+	scene.ui.power.button_pressed = true
+	scene._on_lid(true)
+	check(not scene.bench.lid_off(), "not on a live machine: " + scene.ui.log.text)
+	scene.bench.boot()
+	scene._refresh()
+	check(scene.ui.sym_tv.text.ends_with("NO COLOUR"), "the TV is grey: " + scene.ui.sym_tv.text)
+	scene.ui.power.button_pressed = false
+	var e0: int = scene.bench.effort().spent
+	scene._on_lid(true)
+	check(scene.bench.lid_off() and scene.bench.effort().spent == e0 + 2, "the lid comes off for 2 points")
+	await physics_frame
+	await physics_frame
+	check(scene.component_nodes["M1-Q1"].is_visible_in_tree() and not scene.component_nodes["M1"].visible, "the parts show")
+	var missed := PackedStringArray()
+	for d: String in scene.component_data:
+		if scene.component_data[d].inside == "":
+			continue
+		for p in scene.component_data[d].pins:
+			var hit: Dictionary = click.call(d, p.number)
+			if hit.get("d", "") != d or hit.get("pin", -1) != p.number:
+				missed.append("%s/%d: %s" % [d, p.number, hit])
+	check(missed.is_empty(), "every leg in the can can be clicked: " + ", ".join(missed))
+	check(click.call("M1", 4).get("pin", -1) == 4, "and the legs of the can")
+	scene.ui.power.button_pressed = true
+	scene.bench.boot()
+	scene._measure_at("dc", "M1-Q1", 1)
+	check(scene.ui.reading.text.contains("0.00"), "dead emitter: " + scene.ui.reading.text)
+	scene.ui.power.button_pressed = false
+	scene._select("M1-Q1")
+	scene._on_remove()
+	check(scene.table_parts.has("M1-Q1"), "the transistor lies on the table")
+	scene._on_install(true)
+	scene._on_lid(false)
+	check(scene.selected == "M1" and not scene.bench.lid_off(), "closed again")
+	_give_back(scene)
+	check(scene.ui.log.text.begins_with("Case closed"), "fixed: " + scene.ui.log.text)
+	scene._load_case("066_snow_with_music")
+	scene.ui.power.button_pressed = true
+	scene.bench.boot()
+	scene._refresh()
+	check(scene.bench.screen() == "no_signal" and scene.bench.audio() == "ok"
+		and scene.tv_screen.material_override.albedo_texture == null, "snow on the TV, but it plays")
+	scene.ui.power.button_pressed = false
+
+
+## #134: modern parts in the places of the old ones.
+## Put the computer together and call the customer.
+func _give_back(scene: Node) -> void:
+	scene._set_case(true, false)
+	scene._on_evaluate()
+	scene._set_case(false, false)
+
+
+## #149 to #152: the scope's inputs, the phone, the whole computer, the joystick.
+func _bench_tests(scene: Node) -> void:
+	scene._load_case("002_blown_fuse")
+	await physics_frame
+	await physics_frame
+	for i in 2:
+		var scope: Node3D = scene.instruments.scope
+		var at: Vector3 = scope.global_transform * scene.Instruments.input_at(i)
+		var hit: Dictionary = scene._hit_ray(at + scope.global_basis.z * 0.1, at - scope.global_basis.z * 0.1)
+		check(hit.get("instrument", "") == ["scope_yellow", "scope_blue"][i] and scene._item_of(hit) == "scope",
+			"input %d: %s" % [i, hit])
+		scene._use_instrument(hit.get("instrument", ""))
+		check(scene.ui.scope_panel.visible and scene.scope_active == i and scene.ui.scope_probe[i].button_pressed
+			and scene.ui.scope_hint.text.contains(["yellow", "blue"][i]), "takes its probe")
+	scene.ui.scope_panel.visible = false
+
+	scene._use_instrument("phone")
+	check(scene.ui.phone_panel.visible and scene.ui.petr.visible and scene.ui.petr.text.begins_with("Petr (expert)"),
+		"the address book: " + scene.ui.petr.text)
+	check(scene.customer_name in scene.Phone.NAMES
+		and scene.ui.call_customer.text == scene.customer_name + " (customer)", scene.ui.call_customer.text)
+	scene.ui.petr.pressed.emit()
+	check(scene.ui.phone_title.text == "Calling Petr" and scene.ui.petr_says.visible and not scene.ui.petr.visible,
+		"a call to Petr")
+	scene._phone_page("")
+	scene.ui.call_customer.pressed.emit()
+	check(scene.ui.phone_title.text == "Calling " + scene.customer_name
+		and scene.ui.customer_says.text.contains("no case on"), "not in pieces: " + scene.ui.customer_says.text)
+	var spent: int = scene.bench.effort().spent
+	scene._set_case(true, false)
+	scene.ui.call_customer.pressed.emit()
+	check(scene.ui.customer_says.visible and scene.ui.customer_says.text.contains("still wrong")
+		and scene.bench.effort().spent > spent, "still broken: " + scene.ui.customer_says.text)
+	scene._set_case(false, false)
+	scene._on_cable("KB1", false)
+	check(scene._in_pieces().contains("keyboard"), "the keyboard belongs to it")
+	check(scene._put_tools_away() and not scene.ui.phone_panel.visible, "Escape folds the phone")
+
+	scene._load_case("004_char_rom")
+	var stick: Node3D = scene.instruments.joystick
+	var key := func(code: int, down: bool) -> bool:
+		var e := InputEventKey.new()
+		e.keycode = code
+		e.physical_keycode = code
+		e.pressed = down
+		return scene._stick_key(e)
+	check(not key.call(KEY_UP, true), "not plugged in: the arrows are free")
+	for d: String in ["CN9", "CN8"]:
+		scene._on_joystick(d)
+		var plug: Vector3 = stick.get_node("Cable").get_child(0).global_position
+		check(plug.distance_to(scene.component_nodes[d].global_position) < 0.03, "plugged into " + d)
+	scene.ui.power.button_pressed = true
+	scene.bench.boot()
+	scene._on_joystick("CN9")
+	check(key.call(KEY_UP, true) and key.call(KEY_KP_0, true) and stick.get_node("Stick").rotation.x < 0.0, "up and fire")
+	for i in 110:
+		scene.bench.run_frame()
+	check(scene.bench.logic_level("CN9", 6) == "low" and scene.bench.logic_level("CN9", 2) == "high",
+		"on the port: %s %s" % [scene.bench.logic_level("CN9", 6), scene.bench.logic_level("CN9", 2)])
+	check(key.call(KEY_UP, false) and key.call(KEY_KP_0, false) and stick.get_node("Stick").rotation == Vector3.ZERO, "let go")
+	scene._load_case("001_dead_pla")
+	check(scene.joystick_in == "", "a new job starts without the joystick")
+
+
+## The 1530 (#139): the plug, PLAY, the turning tape, the player's own .tap.
+func _datasette_tests(scene: Node) -> void:
+	var deck: Node3D = scene.datasette
+	scene._load_case("004_char_rom")
+	check(not scene.bench.deck_state().connected, "a new job starts without the datasette")
+	scene._use_instrument("datasette_cable")
+	check(scene.bench.deck_state().connected, "the cable plugs it in")
+	scene.bench.set_power(true)
+	var plug: Vector3 = deck.get_node("Cable").get_child(0).global_position
+	check(plug.distance_to(scene.component_nodes.CN3.global_position) < 0.03, "the plug sits on CN3")
+	var key_up: float = deck.get_node("PLAY").position.y
+	scene._on_deck_key("play")
+	check(deck.get_node("PLAY").position.y < key_up, "PLAY stays down")
+	var before: float = deck.get_node("SpoolR").rotation.y
+	for i in 200:
+		scene.bench.run_frame()
+	scene._show_deck(2.0)
+	var s: Dictionary = scene.bench.deck_state()
+	check(s.turning and s.position > 0.0 and deck.get_node("SpoolR").rotation.y > before, "the tape turns")
+	scene._on_deck_key("rewind")
+	s = scene.bench.deck_state()
+	check(not s.play and s.position == 0.0, "rewound")
+	var tap := "C64-TAPE-RAW".to_ascii_buffer()
+	tap.append_array(PackedByteArray([1, 0, 0, 0, 2, 0, 0, 0, 0x30, 0x42]))
+	check(scene.bench.set_own_tape("mine.tap", tap) == "" and scene.bench.deck_state().tape == "mine.tap", "own .tap")
+	check(scene.bench.set_own_tape("x", PackedByteArray([1, 2, 3])) != "", "not a tape")
+	check(scene.bench.set_own_tape("", PackedByteArray()) == "", "our cassette again")
+	scene._use_instrument("datasette_cable")
+	check(not scene.bench.deck_state().connected, "unplugged")
+
+
+func _alternative_tests(scene: Node) -> void:
+	scene._load_case("066_snow_with_music")
+	var labels := func() -> Array: return scene.ui.menu.items.map(func(i: Dictionary) -> String: return i.label)
+	var at := Vector2(400, 300)
+	scene._select("U7")
+	scene._part_menu(at, "U7")
+	scene.ui.menu.choose(labels.call().find("Something else"))
+	await process_frame
+	check(labels.call() == ["VIC-II Kawari"], "what goes in U7: %s" % [labels.call()])
+	var cost: int = scene.ui.menu.items[0].cost
+	var e0: int = scene.bench.effort().spent
+	scene.ui.menu.choose(0)
+	check(scene.bench.alternative("U7") == "VIC-II Kawari" and scene.bench.effort().spent == e0 + cost and cost > 10,
+		"fitted for %d points" % cost)
+	check(scene.c_part("U7") == "VIC-II Kawari"
+		and scene.component_nodes["U7"].material_override.albedo_color == scene.ALTERNATIVE_COLORS.U7, "it looks different")
+	scene.ui.power.button_pressed = true
+	scene.bench.boot()
+	scene._refresh()
+	check(scene.bench.screen() == "ready", "HDMI goes past the dead modulator: " + scene.bench.screen())
+	scene.ui.power.button_pressed = false
+	scene._on_alternative("M1", scene.bench.alternatives("M1")[0])
+	await physics_frame
+	await physics_frame
+	var m1: Node3D = scene.component_nodes["M1"]
+	check(not m1.visible and m1.get_parent().get_node("AvBoard").visible, "a small board instead of the can")
+	scene._part_menu(at, "M1")
+	check(labels.call().find("Take the lid off") < 0, "no lid any more")
+	scene.ui.menu.close()
+	for a in scene.bench.alternatives("M1"):
+		if a.id == "original":
+			scene._on_alternative("M1", a)
+	check(m1.visible and scene.bench.alternative("M1") == "", "the can is back")
+	scene._on_alternative("U9", scene.bench.alternatives("U9")[0])
+	scene._select("U9")
+	scene._on_remove()
+	check(scene.table_parts.has("U9"), "the new SID lies on the table")
+	scene._on_install(true)
+	check(scene.bench.alternative("U9") == "", "a good SID is an original one")

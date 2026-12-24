@@ -1,0 +1,32 @@
+id = "068_no_colour_at_all"
+board = "250469"
+title = "All the colours are gone"
+customer = "Everything is grey, on the TV and on the monitor. A friend has already put in another VIC chip, no change."
+difficulty = 3
+faults = [ { kind = "open", component = "M1-Q1" } ]
+background = """
+The colour pin of the VIC-II goes through its own amplifier in the can of the
+RF modulator: a choke, a coupling capacitor and the emitter follower Q1. Both
+the colour output and composite live from its emitter, so an open Q1 turns
+every picture grey. The base of a good stage sits at about 3.2 V and the
+emitter 0.65 V lower. Made up for the game from the schematic.
+"""
+sources = [
+  "https://www.zimmers.net/anonftp/pub/cbm/schematics/computers/c64/modulator-251696.gif (modulator schematic 251696: the video amplifier)",
+  "https://www.zimmers.net/anonftp/pub/cbm/schematics/computers/c64/Modulator_MD6_VA3403_UE3603.jpg (the same stages in the MD6 modulators)",
+]
+
+# What Petr says when the player calls him, in the order of the repair (see hints.rs).
+[[hints]]
+to = "M1-Q1"
+done = ["U7 pin 14", "M1 pin 4"]
+say = "Another VIC and still grey, so the VIC is not it. See that its colour really comes out: scope on U7 pin 14."
+
+[[hints]]
+to = "M1-Q1"
+done = ["M1-Q1 pin 1", "M1-Q1 pin 3"]
+say = "It does, and goes on into the modulator, M1 pin 4. On pin 7 nothing comes back. Lid off, and measure the colour transistor, M1-Q1: base 3.2 V, emitter a bit over 2.5 V."
+
+[[hints]]
+to = "M1-Q1"
+say = "Base right, emitter at zero: the transistor is open. Replace M1-Q1."

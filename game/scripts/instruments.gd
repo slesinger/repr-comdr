@@ -41,6 +41,9 @@ static func scope(picture: Texture2D) -> Node3D:
 		_knob(root, Vector3(at.x, at.y, front), 0.0085, [Color(0.95, 0.72, 0.02), Color(0.05, 0.22, 0.85)][i])
 		_knob(root, Vector3(at.x, at.y, front + 0.004), 0.0055, KNOB)
 	_pick(root, "scope", s, s.y / 2.0 + 0.006)
+	for i in 2:
+		var at := input_at(i)
+		_pick(root, ["scope_yellow", "scope_blue"][i], Vector3(0.022, 0.022, 0.016), at.y, at.x, front + 0.008)
 	return root
 
 
@@ -161,6 +164,12 @@ static func tool(name: String) -> Node3D:
 			_cone(root, 0.006, 0.006, 0.124, 0.138, Color(0.5, 0.05, 0.03))
 			_cone(root, 0.0212, 0.0212, 0.045, 0.085, Color(0.55, 0.55, 0.55))
 			_pick(root, name, Vector3(0.044, 0.14, 0.044), 0.07)
+		"contact":
+			_cone(root, 0.016, 0.016, 0.0, 0.088, Color(0.75, 0.6, 0.05))
+			_cone(root, 0.016, 0.006, 0.088, 0.095, Color(0.4, 0.4, 0.42), 0.6)
+			_cone(root, 0.005, 0.005, 0.095, 0.108, Color(0.75, 0.75, 0.72))
+			_cone(root, 0.0162, 0.0162, 0.03, 0.066, Color(0.1, 0.1, 0.12))
+			_pick(root, name, Vector3(0.034, 0.11, 0.034), 0.055)
 		"alcohol":
 			_cone(root, 0.02, 0.02, 0.0, 0.08, Color(0.38, 0.45, 0.5))
 			_cone(root, 0.02, 0.009, 0.08, 0.098, Color(0.38, 0.45, 0.5))

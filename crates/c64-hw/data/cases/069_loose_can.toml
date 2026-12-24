@@ -1,0 +1,27 @@
+id = "069_loose_can"
+board = "250469"
+title = "Colour when I press here"
+customer = "The colours used to come back when I pushed on the aerial socket at the back. Now they don't come back at all, no matter how hard I push."
+difficulty = 2
+# The colour input of the modulator, a leg that carries the weight of the can.
+faults = [ { kind = "cold_joint", component = "M1", pin = 4 } ]
+background = """
+The aerial cable pulls at the modulator's can, and the can pulls at its legs.
+Pin 4 brings the colour from the VIC-II: with its joint cracked, the picture
+is there, but grey. No need to open the can, the magnifier shows the joint and
+the soldering iron mends it. Made up for the game from the schematic.
+"""
+sources = [
+  "https://www.zimmers.net/anonftp/pub/cbm/schematics/computers/c64/modulator-251696.gif (modulator schematic 251696: the video amplifier)",
+  "https://www.zimmers.net/anonftp/pub/cbm/schematics/computers/c64/Modulator_MD6_VA3403_UE3603.jpg (the same stages in the MD6 modulators)",
+]
+
+# What Petr says when the player calls him, in the order of the repair (see hints.rs).
+[[hints]]
+to = "M1"
+done = ["Magnify M1", "M1 pin 4"]
+say = "It helped to push on the modulator, you say? Then something there is loose. Look at the legs of M1 with the magnifier."
+
+[[hints]]
+to = "M1"
+say = "The joint of M1 pin 4 is cracked, that is where the colour goes in. Solder it again and it will hold."

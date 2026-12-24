@@ -353,7 +353,9 @@ mod tests {
         assert!(r < 2.0, "{r} Ω");
         // Lifting the chip clears the rail.
         s.remove("U1").unwrap();
-        assert_eq!(s.measure_ohms_to_gnd("U6", 6).unwrap(), None);
+        // What stays is the bias of the modulator's colour stage, 3.3 k + 5.6 k.
+        let r = s.measure_ohms_to_gnd("U6", 6).unwrap().unwrap();
+        assert!((r - 8900.0).abs() < 1.0, "{r} Ω");
     }
 
     #[test]

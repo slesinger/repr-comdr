@@ -25,6 +25,8 @@
 ;
 ;     Past the last line the input area (rows 6-24) scrolls up one line;
 ;     the banner above it stays put (the real KERNAL scrolls everything).
+;  6. A key held down on the datasette switches its motor on, like the real
+;     one does. There is no LOAD.
 ; Not there yet: BASIC, interrupts, shift, cartridge autostart.
 
 VIC      = $D000
@@ -569,6 +571,13 @@ waitframe:
         bmi @a
 @b:     lda RASTER
         beq @b
+        lda $01                 ; the datasette: motor on while PLAY is down
+        and #$10
+        bne @up
+        lda #$17
+        bne @set
+@up:    lda #$37
+@set:   sta $01
         rts
 
 ; Unsigned 16-bit `num` in decimal, no leading zeros.

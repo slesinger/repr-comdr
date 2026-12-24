@@ -57,6 +57,9 @@ var job_number := 0
 # UI
 var ui := {}
 var settings_path := "user://settings.cfg"
+var save_path := "user://progress.cfg"
+const SaveGame = preload("res://scripts/save_game.gd")
+var progress := SaveGame.new()
 
 var _noise_t := 0.0
 var _emu_t := 0.0
@@ -78,6 +81,7 @@ const BoardWear = preload("res://scripts/board_wear.gd")
 const Cleaning = preload("res://scripts/cleaning.gd")
 const RadialMenu = preload("res://scripts/radial_menu.gd")
 const Connectors = preload("res://scripts/connectors.gd")
+const Modulator = preload("res://scripts/modulator.gd")
 const Probes = preload("res://scripts/probes.gd")
 const Instruments = preload("res://scripts/instruments.gd")
 const MeterFace = preload("res://scripts/meter_face.gd")
@@ -87,11 +91,16 @@ const RomSettings = preload("res://scripts/rom_settings.gd")
 const Cartridges = preload("res://scripts/cartridges.gd")
 const CartridgeDialog = preload("res://scripts/cartridge_dialog.gd")
 const Floppy = preload("res://scripts/floppy.gd")
+const Phone = preload("res://scripts/phone.gd")
+const Joystick = preload("res://scripts/joystick.gd")
+const Datasette = preload("res://scripts/datasette.gd")
 const Keyboard = preload("res://scripts/keyboard.gd")
 const C64Case = preload("res://scripts/c64c_case.gd")
 const Workspace = preload("res://scripts/workspace.gd")
 const PowerCable = preload("res://scripts/power_cable.gd")
-var case_id := ""  # the loaded case: seeds the board's dirt
+var case_id := ""  # the loaded case
+var dirt_seed := 0  # rolled for every job that comes in (#145)
+var dirt := {}  # see BoardWear.roll
 var stains := {}  # designator -> stain node (soot, electrolyte) on the board
 var _glance_t := 0.0
 var photo_nodes := {}  # designator -> photo quad on top of the board part
@@ -113,10 +122,15 @@ func _ready() -> void:
 	_update_camera()
 	workspace.load_from(settings_path)
 	ui.settings.load_from(settings_path)
+	progress.load_from(save_path)
 	var ids: PackedStringArray = RepairBench.case_ids()
 	for id in ids:
 		ui.case_select.add_item(id)
-	if ids.size() > 0:
+		ui.case_select.set_item_metadata(-1, id)
+	_show_stars()
+	if _restore_job():
+		_clear_fixed_spots()
+	elif ids.size() > 0:
 		_load_case(ids[0])
 		_clear_fixed_spots()
 
@@ -245,9 +259,13 @@ func _build_board() -> void:
 	component_nodes.clear()
 	photo_nodes.clear()
 	footprint_nodes.clear()
+	for d in component_data:
+		if component_data[d].inside != "":
+			board_model.footprints.erase(d)  # those pads are not on the main board
 	component_data.clear()
 	stains.clear()
 	cleaning = Cleaning.new(bench.board_size_mm())
+	dirt = BoardWear.roll(dirt_seed, bench.board_size_mm())
 	_show_clean_state()
 	smell_map = null
 	_show_smells()
@@ -272,8 +290,13 @@ func _build_board() -> void:
 		board_root.add_child(BoardWear.dirt_node(
 			board_model.face_mesh(o0, MM, BOARD_TOP + 0.0016 + BoardWear.LIFT),
 			board_model.face_mesh(o0, MM, BOARD_TOP - BoardWear.LIFT),
-			case_id, size_mm.x / size_mm.y, cleaning))
-		part_dust = BoardWear.part_material(case_id, size_mm.x / size_mm.y, cleaning)
+			dirt, size_mm.x / size_mm.y, cleaning))
+		for i in dirt.spills.size():
+			var s: Dictionary = dirt.spills[i]
+			board_root.add_child(BoardWear.stain_node(s.kind,
+				o0 + Vector3(s.at.x * MM, BOARD_TOP + 0.0016, s.at.y * MM), Vector2(s.size, s.size) * MM,
+				dirt_seed + i, cleaning))
+		part_dust = BoardWear.part_material(dirt, size_mm.x / size_mm.y, cleaning)
 	else:
 		_box(board_root, Vector3(size_mm.x * MM, 0.0016, size_mm.y * MM),
 			Vector3(0, BOARD_TOP + 0.0008, 0), Color(0.1, 0.35, 0.18))
@@ -301,6 +324,11 @@ func _build_board() -> void:
 		if Connectors.handles(d):
 			conn = Connectors.build(d, sz, board_model.pad_offsets(d, pos + sz / 2.0), MM)
 			h = conn.height
+		elif c.inside != "":
+			conn = Modulator.part(c, MM)
+			h = conn.height
+			if model:
+				board_model.footprints[d] = Modulator.footprint(c)
 		elif d == "KB1":
 			conn = Keyboard.build(d, sz * MM, KEYBOARD_DROP)
 			h = conn.height
@@ -321,6 +349,7 @@ func _build_board() -> void:
 			if d == "KB1":
 				keyboard_home = place.transform
 			place.add_child(mi)
+			mi.set_meta("pick", conn.get("pick", AABB()))
 			if conn.has("clips"):
 				place.add_child(conn.clips)
 		elif cap.is_empty():
@@ -331,7 +360,7 @@ func _build_board() -> void:
 			place.add_child(mi)
 		mi.set_meta("designator", d)
 		component_nodes[d] = mi
-		if model and not off_board and d != "F1":  # the fuse is clear glass
+		if model and not off_board and d != "F1" and c.inside == "":  # the fuse is clear glass
 			_dust(mi)
 		var tex := part_textures.texture_for(c)
 		var q: MeshInstance3D = null
@@ -400,6 +429,11 @@ func _build_board() -> void:
 				label.position.z += 0.0095  # in front of its two rows of legs
 			elif not conn.is_empty() and pos.x + sz.x > size_mm.x - 5.0:
 				label.position.x *= -1.0  # ports on the right edge: inboard
+			if c.inside != "":
+				# Close together in the can: small, without the "M1-".
+				label.text = d.trim_prefix("M1-")
+				label.pixel_size = 0.00004
+				label.position = Vector3(0, (Modulator.PCB + 0.2) * MM, (sz.y / 2.0 + 0.8) * MM)
 			if sz.x < sz.y:
 				label.rotation_degrees = Vector3(-90, 90, 0)
 		elif (photo_nodes.has(d) or not cap.is_empty()) and board_tex != null:
@@ -427,6 +461,7 @@ func _build_board() -> void:
 	if model:
 		board_model.pick_bodies(board_root, Vector3(origin.x, 0, origin.z), MM, BOARD_TOP + 0.0016,
 			component_data)
+	_show_lid()
 	for d in ["PSU", "KB1"]:
 		if component_nodes.has(d):
 			item_home[d] = component_nodes[d].get_parent().position
@@ -437,6 +472,67 @@ func _build_board() -> void:
 	_place_keyboard_cable()
 	_place_power_cable()
 	_update_stains()
+
+
+# #133: the RF modulator with its lid on or off. The parts in it are always
+# there; under the lid they are hidden and no click reaches them.
+
+func _covered(d: String) -> bool:
+	return component_data[d].inside != "" and (board_flipped or not bench.lid_off())
+
+
+func _show_lid() -> void:
+	if not component_nodes.has("M1"):
+		return
+	var place: Node3D = component_nodes.M1.get_parent()
+	var open: bool = bench.lid_off()
+	var sz: Vector2 = component_data.M1.size_mm
+	if open and not place.has_node("Tray"):
+		var tray := Modulator.tray(sz, component_data.values().filter(func(c): return c.inside == "M1"),
+			component_data.M1.pos_mm + sz / 2.0, MM)
+		tray.name = "Tray"
+		place.add_child(tray)
+	if place.has_node("Tray"):
+		place.get_node("Tray").visible = open
+	var board: bool = bench.alternative("M1") != ""
+	if board and not place.has_node("AvBoard"):
+		var av := Modulator.av_board(sz, MM)
+		av.name = "AvBoard"
+		place.add_child(av)
+	if place.has_node("AvBoard"):
+		place.get_node("AvBoard").visible = board
+	component_nodes.M1.visible = not open and not board
+	for body in board_root.find_children("*", "StaticBody3D", true, false):
+		var d: String = body.get_meta("designator", "")
+		if not component_data.has(d):
+			continue
+		if component_data[d].inside != "":
+			body.collision_layer = 0 if _covered(d) else 1
+			component_nodes[d].get_parent().visible = open
+		elif d == "M1" and not body.has_meta("pin"):
+			var pick: AABB = component_nodes.M1.get_meta("pick")
+			if board:
+				pick = AABB(Vector3(-sz.x / 2.0 + 3.0, 0, sz.y / 2.0 - 15.0) * MM, Vector3(sz.x - 6.0, 5.0, 14.0) * MM)
+			elif open:
+				pick = Modulator.tray_pick(sz, MM)
+			body.get_child(0).shape.size = pick.size
+			body.position = pick.get_center()
+
+
+func _on_lid(off: bool) -> void:
+	var err: String = bench.set_lid(off)
+	if err != "":
+		ui.log.text = err
+		return
+	if not off:
+		for d in component_data:
+			if component_data[d].inside != "":
+				_unhook_part(d)
+		if selected != "" and _covered(selected):
+			_select("M1")
+	_show_lid()
+	ui.log.text = "The lid is off: the amplifier for the TV signal is in here." if off else "The lid is back on."
+	_refresh()
 
 
 ## The coat of dust on a part's body and everything built onto it.
@@ -489,12 +585,57 @@ func _on_flip(on: bool) -> void:
 		ui.log.text = "Take the case off first."
 		return
 	board_flipped = on
+	_show_lid()
 	_place_board()
 	_place_probes()
 	_place_leads()
 	_place_drive_cable()
+	_place_deck_cable()
+	_place_joystick_cable()
 	_place_keyboard_cable()
 	_place_power_cable()
+
+
+## #134: a chip's place with a modern part in it is a small coloured board.
+const ALTERNATIVE_COLORS := {"U9": Color(0.03, 0.22, 0.42), "U7": Color(0.05, 0.3, 0.12), "U4": Color(0.32, 0.04, 0.06)}
+
+
+func _show_alternative(d: String) -> void:
+	if not ALTERNATIVE_COLORS.has(d):
+		return
+	var other: bool = bench.alternative(d) != ""
+	var m: StandardMaterial3D = component_nodes[d].material_override
+	if not m.has_meta("chip_color"):
+		m.set_meta("chip_color", m.get_meta("base_color", m.albedo_color))
+	m.albedo_color = ALTERNATIVE_COLORS[d] if other else m.get_meta("chip_color")
+	m.set_meta("base_color", m.albedo_color)
+	if photo_nodes.has(d):
+		photo_nodes[d].visible = not other and not thermal_on
+
+
+func _alternatives_menu(pos: Vector2, d: String) -> void:
+	var items: Array[Dictionary] = []
+	for a in bench.alternatives(d):
+		items.append(RadialMenu.item(a.name, a.cost, a.about, _on_alternative.bind(d, a),
+			"Switch the power off first." if bench.is_powered() else ""))
+	_show_menu(pos, d + ": something else instead", items)
+
+
+func _on_alternative(d: String, a: Dictionary) -> void:
+	var err: String = bench.fit_alternative(d, a.id)
+	if err != "":
+		ui.log.text = err
+		return
+	ui.log.text = "%s is in the place of %s. %s" % [a.name, d, a.about]
+	if d == "M1":
+		for part in component_data:
+			if component_data[part].inside != "":
+				_unhook_part(part)
+				_show_place(part)
+	_select(d)
+	_after_part_change(d)
+	if d == "M1":
+		_show_lid()
 
 
 ## Show the part, its empty holes, or its socket, as the bench says.
@@ -505,6 +646,7 @@ func _show_place(d: String) -> void:
 	var sock: bool = bench.is_socketed(d)
 	var off: bool = component_data[d].get("off_board", false)
 	component_nodes[d].visible = not out or off  # an unplugged brick stays there
+	_show_alternative(d)
 	_sync_table(d)
 	footprint_nodes[d].socket.visible = sock and not off
 	footprint_nodes[d].leads.visible = not out or d == "F1"  # the clips stay soldered in
@@ -619,8 +761,12 @@ func _build_ui() -> void:
 	new_row.add_child(ui.new_repair)
 	ui.case_select = OptionButton.new()
 	ui.case_select.tooltip_text = "Pick a known case (practice)."
-	ui.case_select.item_selected.connect(func(i): _load_case(ui.case_select.get_item_text(i)))
+	ui.case_select.item_selected.connect(func(i): _load_case(ui.case_select.get_item_metadata(i)))
 	job.add_child(ui.case_select)
+	ui.solved = _label(job, "")
+	ui.solved.tooltip_text = "Your progress and the job on the bench are saved as you work."
+	ui.solved.mouse_filter = Control.MOUSE_FILTER_STOP
+	ui.solved.add_theme_color_override("font_color", Color(0.6, 0.6, 0.6))
 	ui.title = _label(job, "", 20)
 	ui.customer = _wrap(_label(job, ""))
 	ui.customer.add_theme_color_override("font_color", Color(0.8, 0.8, 0.75))
@@ -635,16 +781,6 @@ func _build_ui() -> void:
 		+ "3 stars within 60 % of the budget, 2 within budget, 1 over budget.\n"
 		+ "Reading documentation is free.")
 	ui.effort.mouse_filter = Control.MOUSE_FILTER_STOP
-	ui.petr = Button.new()
-	ui.petr.text = "Call Petr  ·%d" % costs.get("hint", 0)
-	ui.petr.tooltip_text = ("Stuck? Petr is a clever guy and tells you the next step.\n"
-		+ "His time is precious: it costs as much as replacing four chips.\n"
-		+ "Repeating what he already said is free.")
-	ui.petr.pressed.connect(_on_petr)
-	job.add_child(ui.petr)
-	ui.petr_says = _wrap(_label(job, ""))
-	ui.petr_says.add_theme_color_override("font_color", Color("8fc8f0"))
-	ui.petr_says.visible = false
 
 	# 2. Machine
 	var machine := _section(v, "MACHINE")
@@ -701,14 +837,8 @@ func _build_ui() -> void:
 	ui.history = _wrap(_label(meas, ""))
 	ui.history.add_theme_color_override("font_color", Color(0.6, 0.6, 0.6))
 
-	# 5. Work log and hand-back
+	# 5. Work log
 	var work := _section(v, "WORK LOG")
-	var done := Button.new()
-	done.text = "Return to customer"
-	done.tooltip_text = ("If the machine is not fixed, the customer brings it back: "
-		+ "%d points." % costs.get("return_unfixed", 0))
-	done.pressed.connect(_on_evaluate)
-	work.add_child(done)
 	ui.log = _wrap(_label(work, ""))
 	ui.log.add_theme_color_override("font_color", ACCENT)
 	ui.worklog = _wrap(_label(work, ""))
@@ -732,6 +862,7 @@ func _build_ui() -> void:
 			_tool_state(name).toggled.connect(func(_on: bool) -> void: _show_tools())
 	_build_scope_panel(layer)
 	_build_meter_panel(layer)
+	_build_phone_panel(layer)
 	ui.menu = RadialMenu.new()
 	ui.menu.choosing.connect(_menu_start)
 	ui.menu.chosen.connect(_menu_done)
@@ -1040,8 +1171,16 @@ func _part_model(parent: Node3D, d: String) -> Dictionary:
 	var sz: Vector2 = c.size_mm
 	var span := maxf(sz.x, sz.y) * MM
 	if c.get("leads", 0) > 0:
-		var chip := _build_dip_model(parent, c, _hand_top(c, span, minf(sz.x, sz.y) * MM))
+		var other: bool = bench.alternative(d) != ""
+		var chip := _build_dip_model(parent, c, null if other else _hand_top(c, span, minf(sz.x, sz.y) * MM))
+		if other and ALTERNATIVE_COLORS.has(d):
+			chip.material_override.albedo_color = ALTERNATIVE_COLORS[d]
 		return {"body": chip, "span": span, "rest": DIP_REST}
+	if c.inside != "":
+		var small := Modulator.part(c, MM)
+		parent.add_child(small.body)
+		small.body.position.y -= small.height / 2.0
+		return {"body": small.body, "span": maxf(span, small.height), "rest": small.height / 2.0}
 	if Connectors.handles(d):
 		var conn := Connectors.build(d, sz, [], MM)
 		parent.add_child(conn.body)
@@ -1310,7 +1449,14 @@ func _load_case(id: String, hidden := false) -> void:
 	if not bench.load_case(id):
 		push_error("unknown case " + id)
 		return
-	case_id = id
+	dirt_seed = randi()
+	customer_name = Phone.NAMES.pick_random()
+	_show_job(hidden)
+
+
+## Set the bench up for the job that `bench` has just loaded.
+func _show_job(hidden: bool) -> void:
+	case_id = bench.case_info().get("id", "")
 	job_hidden = hidden
 	var info: Dictionary = bench.case_info()
 	if hidden:
@@ -1327,13 +1473,17 @@ func _load_case(id: String, hidden := false) -> void:
 	readings.clear()
 	ui.history.text = ""
 	ui.log.text = ""
-	ui.petr_says.visible = false
+	ui.petr_says.text = ""
+	_show_phone(false)
 	selected = ""
 	_show_in_hand("")
 	_fill_links(ui.board_docs, bench.board_docs(), 1)
 	_build_board()
 	_place_drive_cable()
 	_show_drive()
+	_place_deck_cable()
+	_show_deck(0.0)
+	_plug_joystick("")
 	_select("")
 	_refresh()
 
@@ -1384,6 +1534,9 @@ func _check_hand() -> void:
 func c_part(d: String) -> String:
 	if not component_data.has(d):
 		return d
+	var other: String = bench.alternative(d)
+	if other != "":
+		return other
 	return String(component_data[d].part).get_slice("(", 0).strip_edges()
 
 
@@ -1600,6 +1753,8 @@ func _black_name() -> String:
 
 func _show_black() -> void:
 	ui.black.text = "Black probe: " + _black_name()
+	if leads.black.part == "" and not leads.black.ground.is_empty():
+		ui.black.text += ", " + leads.black.ground.name
 
 
 func _set_black_here() -> void:
@@ -1612,9 +1767,11 @@ func _set_black_here() -> void:
 		return
 	_put_lead("black", selected, pin)
 	_meter_take()
+	ui.reading.text = "The black probe is on %s." % _black_name()
 
 
 func _set_black_gnd() -> void:
+	leads.black.ground = {}
 	_put_lead("black", "")
 	_meter_take()
 
@@ -1642,6 +1799,7 @@ func _on_power(on: bool) -> void:
 		_after_part_change("PSU")
 		ui.log.text = "The power supply is plugged in again."
 	bench.set_power(on)
+	_screen_seen = ""
 	if on:
 		if not ui.screen_panel.visible:
 			_show_screen_panel(true)  # #112
@@ -1785,20 +1943,248 @@ func _reveal_job() -> void:
 	var info: Dictionary = bench.case_info()
 	ui.title.text = info.get("title", "")
 	ui.log.text += "\nIt was case %s: \"%s\"." % [info.get("id", ""), info.get("title", "")]
-	for i in ui.case_select.item_count:
-		if ui.case_select.get_item_text(i) == info.get("id", ""):
-			ui.case_select.select(i)
+	_pick_in_list(case_id)
 	job_hidden = false
 
 
-## Call Petr (#80): the last advice stays under the button.
+# ---------------------------------------------------------------- progress ----
+# #135: the job on the bench is written down a moment after every change, so
+# nobody has to think of saving. The machine comes back switched off.
+const SAVE_AFTER := 1.0  # s; a burst of changes is written once
+var _save_in := 0.0  # s until the next save, 0 = nothing new
+
+
+func _save_soon() -> void:
+	if _save_in <= 0.0:
+		_save_in = SAVE_AFTER
+
+
+func _notification(what: int) -> void:
+	# A browser or a phone may never let us close properly.
+	if what in [NOTIFICATION_WM_CLOSE_REQUEST, NOTIFICATION_APPLICATION_PAUSED,
+			NOTIFICATION_APPLICATION_FOCUS_OUT] and _save_in > 0.0:
+		_save_progress()
+
+
+func _save_progress() -> void:
+	_save_in = 0.0
+	var masks: Array[PackedByteArray] = []
+	for m in cleaning.masks:
+		masks.append(m.save_png_to_buffer())
+	progress.job = {
+		"bench": bench.save_job(),
+		"hidden": job_hidden,
+		"number": job_number,
+		"dirt_seed": dirt_seed,
+		"clean_top": masks[0],
+		"clean_bottom": masks[1],
+		"readings": PackedStringArray(readings),
+		"petr": ui.petr_says.text,
+		"caller": customer_name,
+	}
+	if not progress.save():
+		push_warning("cannot save the progress to " + save_path)
+
+
+## Put the saved job back on the bench. False if there is none to carry on.
+func _restore_job() -> bool:
+	if not bench.restore_job(progress.get_job("bench", "")):
+		return false
+	job_number = progress.get_job("number", 0)
+	dirt_seed = progress.get_job("dirt_seed", 0)
+	_show_job(progress.get_job("hidden", false))
+	if not job_hidden:
+		_pick_in_list(case_id)
+	cleaning.restore([progress.get_job("clean_top", PackedByteArray()),
+		progress.get_job("clean_bottom", PackedByteArray())])
+	readings.assign(progress.get_job("readings", PackedStringArray()))
+	ui.history.text = "\n".join(readings)
+	ui.petr_says.text = progress.get_job("petr", "")
+	customer_name = progress.get_job("caller", customer_name)
+	_phone_page("")
+	if not bench.effort_log().is_empty():
+		ui.log.text = "The job is as you left it. The machine is switched off."
+	return true
+
+
+func _pick_in_list(id: String) -> void:
+	for i in ui.case_select.item_count:
+		if ui.case_select.get_item_metadata(i) == id:
+			ui.case_select.select(i)
+
+
+## The list of cases with the stars earned.
+func _show_stars() -> void:
+	var solved := 0
+	for i in ui.case_select.item_count:
+		var id: String = ui.case_select.get_item_metadata(i)
+		var n: int = progress.stars.get(id, 0)
+		ui.case_select.set_item_text(i, id if n == 0 else "%s  %s" % [id, "★".repeat(n)])
+		solved += int(n > 0)
+	ui.solved.text = "Solved: %d of %d cases" % [solved, ui.case_select.item_count]
+
+
+# The flip phone (#150): its display and address book in a view over the
+# table. Petr knows the next step (#80), the customer comes for the machine.
+const PHONE_POS := Vector3(-0.43, 0.04, 0.205)
+const ANSWER_AFTER := 0.7  # s of ringing
+var customer_name := "Dana"  # rolled with every job
+var _phone_tween: Tween
+var _ringing: Tween
+
+
+func _build_phone_panel(layer: CanvasLayer) -> void:
+	var panel := PanelContainer.new()
+	var shell := StyleBoxFlat.new()
+	shell.bg_color = Phone.BODY
+	shell.border_color = Phone.TRIM
+	shell.set_border_width_all(2)
+	shell.set_corner_radius_all(22)
+	shell.set_content_margin_all(16)
+	panel.add_theme_stylebox_override("panel", shell)
+	panel.custom_minimum_size.x = 330
+	panel.visible = false
+	layer.add_child(panel)
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 12)
+	panel.add_child(box)
+	var lcd := PanelContainer.new()
+	var glass := StyleBoxFlat.new()
+	glass.bg_color = Phone.LCD
+	glass.set_corner_radius_all(6)
+	glass.set_content_margin_all(12)
+	lcd.add_theme_stylebox_override("panel", glass)
+	lcd.custom_minimum_size.y = 230
+	box.add_child(lcd)
+	var page := VBoxContainer.new()
+	page.add_theme_constant_override("separation", 8)
+	lcd.add_child(page)
+	ui.phone_title = _wrap(_label(page, "", 20))
+	ui.petr = _contact(page, _on_petr)
+	ui.petr.text = "Petr (expert)  −%d" % costs.get("hint", 0)
+	ui.petr.tooltip_text = ("Stuck? Petr is a clever guy and tells you the next step.\n"
+		+ "His time is precious: it costs as much as replacing four chips.\n"
+		+ "Repeating what he already said is free.")
+	ui.call_customer = _contact(page, _on_evaluate)
+	ui.call_customer.tooltip_text = ("The machine is ready to be picked up. If it is not fixed, "
+		+ "the customer brings it back: %d points." % costs.get("return_unfixed", 0))
+	ui.petr_says = _wrap(_label(page, ""))
+	ui.customer_says = _wrap(_label(page, ""))
+	for l: Label in [ui.phone_title, ui.petr_says, ui.customer_says]:
+		l.add_theme_color_override("font_color", Color(0.03, 0.05, 0.12))
+	var keys := HBoxContainer.new()
+	keys.alignment = BoxContainer.ALIGNMENT_CENTER
+	keys.add_theme_constant_override("separation", 24)
+	box.add_child(keys)
+	for key in [["Contacts", Color(0.1, 0.45, 0.18), func() -> void: _phone_page("")],
+			["Hang up", Color(0.6, 0.1, 0.08), func() -> void: _show_phone(false)]]:
+		var b := Button.new()
+		b.text = key[0]
+		b.custom_minimum_size.x = 110
+		var cap := StyleBoxFlat.new()
+		cap.bg_color = key[1]
+		cap.set_corner_radius_all(12)
+		cap.set_content_margin_all(6)
+		for state in ["normal", "hover", "pressed"]:
+			b.add_theme_stylebox_override(state, cap)
+		b.pressed.connect(key[2])
+		keys.add_child(b)
+	ui.phone_panel = panel
+
+
+func _contact(page: Control, call: Callable) -> Button:
+	var b := Button.new()
+	b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	var flat := StyleBoxFlat.new()
+	flat.bg_color = Phone.LCD.darkened(0.12)
+	flat.set_content_margin_all(6)
+	var lit := flat.duplicate()
+	lit.bg_color = Color(0.1, 0.2, 0.45)
+	b.add_theme_stylebox_override("normal", flat)
+	b.add_theme_stylebox_override("hover", lit)
+	b.add_theme_stylebox_override("pressed", lit)
+	b.add_theme_color_override("font_color", Color(0.03, 0.05, 0.12))
+	b.pressed.connect(call)
+	page.add_child(b)
+	return b
+
+
+## Flip the phone open with its address book, or fold it.
+func _show_phone(open: bool) -> void:
+	if open:
+		_phone_page("")
+		_open_beside(ui.phone_panel, ui.scope_panel)
+	elif not ui.phone_panel.visible:
+		return
+	ui.phone_panel.visible = open
+	if _phone_tween:
+		_phone_tween.kill()
+	_phone_tween = create_tween()
+	_phone_tween.tween_method(_fold_phone, 0.0 if open else 1.0, 1.0 if open else 0.0, 0.25)
+
+
+func _fold_phone(open: float) -> void:
+	Phone.show_state(instruments.phone, open, _phone_words())
+
+
+func _phone_words() -> String:
+	return ui.phone_title.text.replace(" ", "\n")
+
+
+## The display: the address book (""), or a call to `who`. After a moment of
+## ringing they answer.
+func _phone_page(who: String) -> void:
+	var book := who == ""
+	ui.phone_title.text = "Contacts" if book else "Calling %s" % who
+	ui.call_customer.text = "%s (customer)" % customer_name
+	ui.petr.visible = book
+	ui.call_customer.visible = book
+	ui.petr_says.visible = ui.petr_says.text != "" and (book or who == "Petr")
+	ui.customer_says.visible = not book and who != "Petr"
+	instruments.phone.get_node("Lid/Words").text = _phone_words()
+	if _ringing:
+		_ringing.kill()
+	for l: Label in [ui.petr_says, ui.customer_says]:
+		l.modulate.a = 1.0
+		if l.visible and not book:
+			l.modulate.a = 0.0
+			_ringing = create_tween()
+			_ringing.tween_interval(ANSWER_AFTER)
+			_ringing.tween_property(l, "modulate:a", 1.0, 0.2)
+
+
 func _on_petr() -> void:
 	ui.petr_says.text = "Petr: \"%s\"" % bench.call_petr()
-	ui.petr_says.visible = true
+	_phone_page("Petr")
 	_refresh()
 
 
+## What is still in pieces (#151), "" = the computer can go home. Dust and
+## dirt do not matter.
+func _in_pieces() -> String:
+	if bench.is_removed("KB1"):
+		return "The keyboard isn't even plugged in!"
+	if bench.has_harness():
+		return "Your test plugs are still in it!"
+	if bench.lid_off():
+		return "There's a metal lid lying next to it!"
+	if not case_closed:
+		return "It has no case on!"
+	return ""
+
+
+## Call the customer to come for the machine; the verdict is on the display.
 func _on_evaluate() -> void:
+	var pieces := _in_pieces()
+	if pieces != "":
+		ui.log.text = "Customer: \"%s I'll come when it is in one piece.\"" % pieces
+	else:
+		_hand_back()
+	ui.customer_says.text = ui.log.text
+	_phone_page(customer_name)
+
+
+func _hand_back() -> void:
 	var was_closed: bool = bench.effort().get("closed", false)
 	var result: String = bench.hand_back()
 	var e: Dictionary = bench.effort()
@@ -1807,6 +2193,8 @@ func _on_evaluate() -> void:
 			var stars := "★".repeat(e.stars) + "☆".repeat(3 - e.stars)
 			ui.log.text = "Case closed! The customer is happy.\n%s   %d of %d effort points" % [
 				stars, e.spent, e.budget]
+			progress.earned(case_id, e.stars)
+			_show_stars()
 			if job_hidden:
 				_reveal_job()
 			if was_closed:
@@ -1831,7 +2219,10 @@ func _symptom_color(l: Label, good: bool, bad: bool) -> void:
 
 func _show_tv_symptom(screen: String) -> void:
 	ui.sym_tv.text = screen.replace("_", " ")
-	_symptom_color(ui.sym_tv, screen == "ready", screen in ["no_signal", "black", "garbage"])
+	var grey: bool = screen not in ["off", "no_signal", "black"] and not bench.colour()
+	if grey:
+		ui.sym_tv.text += ", NO COLOUR"
+	_symptom_color(ui.sym_tv, screen == "ready" and not grey, grey or screen in ["no_signal", "black", "garbage"])
 
 
 func _refresh() -> void:
@@ -1868,7 +2259,7 @@ func _refresh() -> void:
 	var m: StandardMaterial3D = tv_screen.material_override
 	tv_label.text = ""
 	m.albedo_texture = null
-	if bench.is_running():
+	if bench.is_running() and screen != "no_signal":
 		# The picture comes from the emulated VIC-II; `screen` only judges it.
 		m.albedo_color = Color.WHITE
 		_update_tv_picture()
@@ -1887,6 +2278,7 @@ func _refresh_effort() -> void:
 	var e: Dictionary = bench.effort()
 	if e.is_empty():
 		return
+	_save_soon()
 	ui.effort_bar.max_value = e.budget
 	ui.effort_bar.value = mini(e.spent, e.budget)
 	var over: bool = e.remaining < 0
@@ -1918,6 +2310,10 @@ func _update_tv_picture() -> void:
 		tv_texture.update(img)
 
 
+var _cpu_seen := false  # the CPU ran when _process last looked
+var _screen_seen := ""
+
+
 func _process(delta: float) -> void:
 	if bench:
 		# Time runs on the bench (parts warm up and cool down); the 6510 runs
@@ -1945,6 +2341,7 @@ func _process(delta: float) -> void:
 			_meter_tick()
 		if n > 0:
 			_show_drive()
+			_show_deck(n * EMU_FRAME)
 		_glance_t += n * EMU_FRAME
 		if _glance_t >= 1.0:
 			_glance_t = 0.0
@@ -1952,14 +2349,25 @@ func _process(delta: float) -> void:
 		if thermal_on and _thermal_t >= 0.25:
 			_thermal_t = 0.0
 			_paint_thermal()
+		if bench.is_running() != _cpu_seen:
+			_cpu_seen = not _cpu_seen
+			_refresh()  # out of the power-on reset
 		if n > 0 and bench.is_running():
 			_push_audio()
-			_update_tv_picture()
-			tv_screen.material_override.albedo_texture = tv_texture
+			if bench.screen() != "no_signal":  # else lost in the modulator
+				_update_tv_picture()
+				tv_screen.material_override.albedo_texture = tv_texture
 			_tv_judge_t += n * EMU_FRAME
 			if _tv_judge_t > 0.5:  # what the TV shows changes as it boots
 				_tv_judge_t = 0.0
-				_show_tv_symptom(bench.screen())
+				var seen: String = bench.screen()
+				if seen != _screen_seen:
+					_screen_seen = seen
+					_refresh()  # booted: the keyboard and the drive answer now
+	if _save_in > 0.0:
+		_save_in -= delta
+		if _save_in <= 0.0:
+			_save_progress()
 	_sync_screen_panel()
 	if smell_map != null:
 		if smell_map.tick(delta):
@@ -1996,6 +2404,9 @@ func _put_tools_away() -> bool:
 	if clean_tool != "":
 		ui.tool_buttons[Cleaning.TOOLS[clean_tool].name].button_pressed = false
 		used = true
+	if ui.phone_panel.visible:
+		_show_phone(false)
+		used = true
 	for panel: Control in [ui.scope_panel, ui.meter_panel]:
 		if panel.visible:
 			panel.visible = false
@@ -2008,6 +2419,9 @@ func _put_tools_away() -> bool:
 
 func _input(event: InputEvent) -> void:
 	if not (event is InputEventKey) or event.echo:
+		return
+	if ui.has("type_toggle") and _stick_key(event):
+		get_viewport().set_input_as_handled()
 		return
 	if event.pressed and event.keycode == KEY_F10 and ui.has("type_toggle"):
 		ui.type_toggle.button_pressed = not ui.type_toggle.button_pressed
@@ -2142,6 +2556,13 @@ func _release_key() -> void:
 	_held_keys.clear()
 
 
+## Contact cleaner on a part (#146), from the can or from the menu.
+func _on_clean_contacts(d: String) -> void:
+	var err: String = bench.clean_contacts(d)
+	ui.log.text = err if err != "" else "The contacts of %s are clean. Switch on and see whether it helped." % d
+	_refresh()
+
+
 func _on_clean_keys() -> void:
 	var problem: String = bench.clean_keyboard()
 	ui.log.text = problem if problem != "" else "The keyboard's contacts are clean."
@@ -2271,6 +2692,7 @@ func _item_node(name: String) -> Node3D:
 	match name:
 		"tv": return tv_node
 		"drive": return floppy
+		"datasette": return datasette
 		"case": return case_lower
 		"screws": return case_screws
 		"PSU", "KB1": return component_nodes[name].get_parent()
@@ -2281,8 +2703,10 @@ func _item_node(name: String) -> Node3D:
 func _item_of(hit: Dictionary) -> String:
 	var name: String = hit.get("instrument", "")
 	var d: String = hit.get("d", "")
-	if name == "drive_cable":
+	if name in ["drive_cable", "datasette_cable", "joystick_cable"]:
 		return ""
+	if name.begins_with("scope_"):
+		name = "scope"
 	if hit.get("table", false):
 		return "part:" + d
 	if d != "" and component_data[d].get("off_board", false):
@@ -2365,8 +2789,12 @@ func _put_item(name: String, at: Vector3) -> void:
 			_place_power_cable()
 		"drive":
 			_place_drive_cable()
+		"datasette":
+			_place_deck_cable()
 		"scope":
 			_place_probes()
+		"joystick":
+			_place_joystick_cable()
 
 
 ## A drag starts at `pos`: take hold of the item there, if any.
@@ -2480,6 +2908,10 @@ func _on_roms_changed() -> void:
 	if s.data.disk != _own_disk:  # else what was saved on it would be lost
 		_own_disk = s.data.disk
 		problems.append(bench.set_own_disk(_own_disk))
+	if s.data.tape != _own_tape:  # else the cassette would be rewound
+		_own_tape = s.data.tape
+		problems.append(bench.set_own_tape(s.paths.tape.get_file(), _own_tape))
+		_show_deck(0.0)
 	s.show_result(problems, bench.has_basic(), bench.is_powered())
 
 
@@ -2647,8 +3079,23 @@ func _part_menu(pos: Vector2, d: String) -> void:
 		items.append(RadialMenu.item("Touch", look, "How warm is it?", _measure.bind("touch")))
 		items.append(RadialMenu.item("Smell", look, "Burnt? Leaking?", _measure.bind("nose")))
 		items.append(RadialMenu.item("Magnifier", look, "Look for visible damage.", _magnify.bind(d)))
+		if bench.is_socketed(d) or component_data[d].get("connector", false):
+			items.append(RadialMenu.item("Contact cleaner", costs.get("clean_contacts", 2),
+				"Spray the contacts and work it in: takes oxide off.", _on_clean_contacts.bind(d), live))
+	if not bench.alternatives(d).is_empty():
+		items.append(RadialMenu.item("Something else", -1, "Modern and odd parts that go in here, just for fun.",
+			func() -> void: _alternatives_menu.call_deferred(pos, d)))
+	if d == "M1" and bench.alternative("M1") == "":
+		var open: bool = bench.lid_off()
+		items.push_front(RadialMenu.item("Put the lid on" if open else "Take the lid off",
+			-1 if open else costs.get("lid", 2), "The amplifier for the TV signal is in the can.",
+			_on_lid.bind(not open), live if live != "" or not board_flipped else "Turn the board over first."))
 	if d == "CN4":
 		items.append(_drive_item())
+	if d in JOYSTICK_PORTS:
+		items.append(_joystick_item(d))
+	if d == "CN3":
+		items.append(_deck_item())
 	if d == "CN6":
 		items.append_array(_freezer_items())
 		if bench.has_cart():
@@ -2736,7 +3183,7 @@ func _pin_menu(pos: Vector2, d: String, pin: int) -> void:
 	if leads.black.part == d and leads.black.pin == pin:
 		items.append(RadialMenu.item("Black to GND", -1, "Put the black probe back on GND.", _set_black_gnd))
 	else:
-		items.append(RadialMenu.item("Black probe", -1, "Put the meter's black probe here instead of GND.", _set_black_here))
+		items.append(RadialMenu.item("Black probe", -1, "Leave the meter's black probe here instead of on GND.", _set_black_here))
 	items.append(RadialMenu.item("Whole %s" % d, -1, "Actions on the part.", _part_menu.bind(pos, d)))
 	_show_menu(pos, "%s pin %s\n%s" % [d, _pin_label(d, pin), _pin_name(d, pin)], items)
 
@@ -2819,9 +3266,17 @@ func _click(pos: Vector2, double: bool) -> void:
 	var d := _pick_hit(hit)
 	if d == "" and selected == "KB1":
 		_select("")  # a click beside the keyboard stops typing on it
-	if hit.get("pad", "") != "":
+	var ground := _ground_under(pos, hit) if lead_held == "black" else {}
+	if not ground.is_empty():
+		_clip_ground(ground.name, ground.spot)
+	elif hit.get("pad", "") != "":
 		_pin_clicked(hit)
-	if double and d != "" and d != hand_part:
+	elif lead_held != "":
+		hit = _pin_near(pos)
+		if not hit.is_empty():
+			_pick_hit(hit)
+			_pin_clicked(hit)
+	if double and lead_held == "" and d != "" and d != hand_part:
 		focus_on(d)
 
 
@@ -2856,7 +3311,7 @@ func _bench_point(pos: Vector2) -> Variant:
 
 
 func _over_panel(pos: Vector2) -> bool:
-	for key in ["panel", "hand_panel", "tools_panel", "screen_panel", "scope_panel"]:
+	for key in ["panel", "hand_panel", "tools_panel", "screen_panel", "scope_panel", "phone_panel"]:
 		if ui.has(key) and ui[key].visible and ui[key].get_global_rect().has_point(pos):
 			return true
 	return false
@@ -2975,7 +3430,7 @@ func _pin_clicked(hit: Dictionary) -> void:
 # moves the active probe there.
 const SCOPE_W := 400
 const SCOPE_H := 320
-const TIMEBASES := [["10 ms", 10e-3], ["1 ms", 1e-3], ["100 µs", 100e-6], ["10 µs", 10e-6],
+const TIMEBASES := [["100 ms", 100e-3], ["10 ms", 10e-3], ["1 ms", 1e-3], ["100 µs", 100e-6], ["10 µs", 10e-6],
 	["1 µs", 1e-6], ["100 ns", 100e-9]]
 const VOLTS_DIV := [0.5, 1.0, 2.0, 5.0, 10.0]
 const CH_COLORS := [Color(1.0, 0.85, 0.15), Color(0.3, 0.6, 1.0)]
@@ -3014,7 +3469,7 @@ func _build_scope_panel(layer: CanvasLayer) -> void:
 	ui.timebase = OptionButton.new()
 	for tb in TIMEBASES:
 		ui.timebase.add_item(tb[0] + "/div")
-	ui.timebase.select(1)
+	ui.timebase.select(2)
 	ui.timebase.item_selected.connect(func(_i: int) -> void: _capture_scope())
 	head.add_child(ui.timebase)
 	var close := Button.new()
@@ -3070,6 +3525,17 @@ func _on_scope() -> void:
 	_capture_scope()
 
 
+## A click on an input of the scope (#149): its probe is the one to move.
+func _take_scope_probe(i: int) -> void:
+	scope_active = i
+	ui.scope_probe[i].button_pressed = true
+	_hold_lead("")
+	if not ui.scope_panel.visible:
+		_open_beside(ui.scope_panel, ui.meter_panel)
+	ui.scope_hint.text = "Click a pin to hook the %s probe on it." % CH_NAMES[i].to_lower()
+	_capture_scope()
+
+
 ## A click on a leg, pad or joint while the scope is open.
 func _scope_click(hit: Dictionary) -> void:
 	if hit.get("pin", -1) < 0:
@@ -3116,6 +3582,7 @@ func _unhook_all() -> void:
 	for ch in scope_ch:
 		if ch.part != "":
 			_unhook_part(ch.part)
+	leads.black.ground = {}
 	for lead in leads:
 		_put_lead(lead, "")
 	_meter_paid = []
@@ -3261,17 +3728,25 @@ const PEN_POS := Vector3(0.115, 0.042, 0.108)
 const INSTRUMENT_TIPS := {
 	"meter": "Multimeter: click to use it",
 	"scope": "Oscilloscope: click to use it",
+	"scope_yellow": "Yellow input: click to take its probe",
+	"scope_blue": "Blue input: click to take its probe",
+	"phone": "Phone: call Petr for advice or the customer to pick the machine up",
+	"joystick": "Joystick: click to plug it in",
+	"joystick_cable": "Plug of the joystick",
 	"logic": "Logic probe: click to pick it up",
 	"tv": "TV",
 	"screws": "Screws of the case",
 	"drive": "1541-II disk drive",
 	"case": "C64C case: click to put it on or take it off",
+	"datasette": "1530 datasette: click for its keys",
+	"datasette_cable": "Cable of the datasette: click to plug it into the C64",
 	"drive_cable": "Serial cable of the disk drive: click to plug it into the C64",
 	"magnifier": "Magnifier: click to pick it up, then click parts",
 	"thermal": "Thermal camera: click to look through it",
 	"nose": "Nose: click to smell the whole board",
 	"air": "Compressed air: blows loose dust off",
 	"alcohol": "Isopropyl alcohol: spray it on before the brush or the swabs",
+	"contact": "Contact cleaner: spray it on a connector or into a chip's socket",
 	"brush": "Toothbrush: scrubs dirt off where it is wet with alcohol",
 	"swab": "Cotton swabs: small and thorough, where it is wet with alcohol",
 }
@@ -3284,6 +3759,7 @@ const TOOL_SPOTS := {
 	"nose": [Vector3(0.215, 0.042, 0.15), -0.15],
 	"air": [Vector3(0.285, 0.04, 0.005), 0.0],
 	"alcohol": [Vector3(0.29, 0.04, 0.07), -0.7],
+	"contact": [Vector3(0.33, 0.04, 0.04), 0.4],
 }
 var instruments := {}  # name -> its node on the table
 var instrument_views := {}  # name -> SubViewport drawing its screen
@@ -3292,11 +3768,19 @@ var lead_held := ""  # key of `leads` that the next click on a pin moves
 var meter_mode := "off"
 var _meter_paid := []  # the _meter_state() of the last charged reading
 var _meter_t := 0.0
+const PIN_REACH := 9.0  # canvas units a click with a probe may miss a pin by
+## Parts whose body is bare grounded steel: the black probe clips onto them.
+const GROUND_METAL := {
+	"CN6": "the shield of the cartridge port",
+	"M1": "the can of the RF modulator",
+	"CN4": "the shield of the serial port",
+	"CN5": "the shield of the A/V port",
+}
 var _carried: Node3D  # the probe at the mouse until it touches a pin
 
 
 static func _new_lead() -> Dictionary:
-	return {"part": "", "pin": 0, "spot": Vector3.ZERO, "node": null, "level": ""}
+	return {"part": "", "pin": 0, "spot": Vector3.ZERO, "node": null, "level": "", "ground": {}}
 
 
 func _build_instruments() -> void:
@@ -3310,6 +3794,9 @@ func _build_instruments() -> void:
 	floppy = Floppy.build()
 	floppy.position = DRIVE_POS
 	add_child(floppy)
+	datasette = Datasette.build()
+	datasette.position = DECK_POS
+	add_child(datasette)
 	var face := MeterFace.new()
 	ui.meter_top = face
 	instruments.meter = Instruments.meter(_instrument_view("meter", face, MeterFace.FACE))
@@ -3328,10 +3815,16 @@ func _build_instruments() -> void:
 		instruments[name] = Instruments.tool(name)
 		instruments[name].position = TOOL_SPOTS[name][0]
 		instruments[name].rotation.y = TOOL_SPOTS[name][1]
+	instruments.phone = Phone.build()
+	instruments.phone.position = PHONE_POS
+	instruments.phone.rotation.y = 0.2
+	instruments.joystick = Joystick.build()
+	instruments.joystick.position = JOYSTICK_POS
+	instruments.joystick.rotation.y = -0.15
 	for name in instruments:
 		add_child(instruments[name])
 		item_home[name] = instruments[name].position
-	item_home.merge({"tv": TV_POS, "drive": DRIVE_POS, "case": CASE_OFF, "screws": SCREWS_POS})
+	item_home.merge({"tv": TV_POS, "drive": DRIVE_POS, "datasette": DECK_POS, "case": CASE_OFF, "screws": SCREWS_POS})
 
 
 ## A control drawn into a texture for a screen in the scene.
@@ -3397,6 +3890,14 @@ func _use_instrument(name: String) -> void:
 	match name:
 		"scope":
 			_on_scope()
+		"scope_yellow":
+			_take_scope_probe(0)
+		"scope_blue":
+			_take_scope_probe(1)
+		"phone":
+			_show_phone(not ui.phone_panel.visible)
+		"joystick", "joystick_cable":
+			_show_menu(get_viewport().get_mouse_position(), "Joystick\n" + JOYSTICK_KEYS, _joystick_items())
 		"meter":
 			if not ui.meter_panel.visible:
 				_open_beside(ui.meter_panel, ui.scope_panel)
@@ -3414,6 +3915,10 @@ func _use_instrument(name: String) -> void:
 			_show_menu(get_viewport().get_mouse_position(), "C64C case", only)
 		"drive_cable":
 			_on_drive(not bench.drive_state().connected)
+		"datasette":
+			_deck_menu(get_viewport().get_mouse_position())
+		"datasette_cable":
+			_on_deck(not bench.deck_state().connected)
 		_:
 			_tool_state(name).button_pressed = true
 
@@ -3470,6 +3975,149 @@ func _place_drive_cable() -> void:
 	if bench.drive_state().connected and component_nodes.has("CN4"):
 		port = component_nodes.CN4.global_transform
 	Floppy.lay_cable(floppy, port)
+
+
+# The joystick (#152) goes into control port 1 or 2. The arrow keys move it
+# while nobody types, the numeric keypad always.
+const JOYSTICK_POS := Vector3(0.36, 0.04, 0.245)
+const JOYSTICK_PORTS := {"CN9": 1, "CN8": 2}
+const JOYSTICK_KEYS := "arrows and right Ctrl, or the numeric keypad and 0"
+const STICK_KEYS := {KEY_UP: Joystick.UP, KEY_DOWN: Joystick.DOWN, KEY_LEFT: Joystick.LEFT, KEY_RIGHT: Joystick.RIGHT}
+const PAD_KEYS := {KEY_KP_8: Joystick.UP, KEY_KP_2: Joystick.DOWN, KEY_KP_4: Joystick.LEFT, KEY_KP_6: Joystick.RIGHT,
+	KEY_KP_7: Joystick.UP | Joystick.LEFT, KEY_KP_9: Joystick.UP | Joystick.RIGHT,
+	KEY_KP_1: Joystick.DOWN | Joystick.LEFT, KEY_KP_3: Joystick.DOWN | Joystick.RIGHT,
+	KEY_KP_0: Joystick.FIRE, KEY_KP_5: Joystick.FIRE}
+var joystick_in := ""  # the connector it is plugged into
+var _stick_held := {}  # PC key -> its bits
+
+
+func _plug_joystick(d: String) -> void:
+	_stick_held.clear()
+	_move_stick()
+	joystick_in = d
+	_place_joystick_cable()
+
+
+func _on_joystick(d: String) -> void:
+	_plug_joystick(d)
+	if d == "":
+		ui.log.text = "The joystick is unplugged."
+	else:
+		ui.log.text = "The joystick is in port %d. Move it with the %s." % [JOYSTICK_PORTS[d], JOYSTICK_KEYS]
+
+
+func _joystick_item(d: String) -> Dictionary:
+	var n: int = JOYSTICK_PORTS[d]
+	if joystick_in == d:
+		return RadialMenu.item("Unplug the joystick", -1, "Out of control port %d." % n, _on_joystick.bind(""))
+	return RadialMenu.item("Joystick into port %d" % n, -1, "Moves with the %s." % JOYSTICK_KEYS, _on_joystick.bind(d))
+
+
+func _joystick_items() -> Array[Dictionary]:
+	return [_joystick_item("CN9"), _joystick_item("CN8")]
+
+
+## A PC key that moves the joystick. False if the key is not for it.
+func _stick_key(event: InputEventKey) -> bool:
+	var code: int = event.physical_keycode if event.physical_keycode != 0 else event.keycode
+	if not event.pressed:
+		if not _stick_held.erase(code):
+			return false
+		_move_stick()
+		return true
+	if joystick_in == "" or ui.cart_dialog.visible or ui.settings.visible:
+		return false
+	var bits: int = PAD_KEYS.get(code, 0)
+	if bits == 0 and not _typing():
+		bits = STICK_KEYS.get(code, 0)
+		if code == KEY_CTRL and event.location == KEY_LOCATION_RIGHT:
+			bits = Joystick.FIRE
+	if bits == 0:
+		return false
+	_stick_held[code] = bits
+	_move_stick()
+	return true
+
+
+func _move_stick() -> void:
+	var bits := 0
+	for b: int in _stick_held.values():
+		bits |= b
+	if joystick_in != "":
+		bench.joystick(JOYSTICK_PORTS[joystick_in], bits)
+	Joystick.show_state(instruments.joystick, bits)
+
+
+func _place_joystick_cable() -> void:
+	var port: Variant = null
+	if component_nodes.has(joystick_in):
+		port = component_nodes[joystick_in].global_transform.orthonormalized()
+		port.origin += port.basis * Vector3(component_data[joystick_in].size_mm.x / 2.0 + 0.6, 0, 0) * MM
+	Joystick.lay_cable(instruments.joystick, port)
+
+
+# The 1530 (#139) stands behind the disk drive. PLAY and the computer turn the
+# tape together: the KERNAL sees the key and switches the motor on.
+const DECK_POS := Vector3(-0.53, 0.04, -0.3)
+var datasette: Node3D
+var _own_tape := PackedByteArray()  # the .tap from the settings, as last read
+
+
+func _on_deck(on: bool) -> void:
+	var problem: String = bench.connect_deck(on)
+	if problem != "":
+		ui.log.text = problem
+	elif not on:
+		ui.log.text = "The datasette is unplugged."
+	elif bench.has_basic():
+		ui.log.text = "The datasette is plugged in. Type LOAD and press RETURN, then PLAY on the datasette."
+	else:
+		ui.log.text = "The datasette is plugged in. PLAY should turn the tape. LOAD needs a real BASIC: choose your ROM images in Settings."
+	_place_deck_cable()
+	_show_deck(0.0)
+	_refresh_effort()
+
+
+## Actions on the datasette, also from the cassette port it plugs into.
+func _deck_item() -> Dictionary:
+	if bench.deck_state().connected:
+		return RadialMenu.item("Unplug the datasette", -1, "Pull its plug off the cassette port.", _on_deck.bind(false))
+	return RadialMenu.item("Plug in the datasette", costs.get("cartridge", 1),
+		"Its plug goes onto the cassette port.", _on_deck.bind(true))
+
+
+func _deck_menu(pos: Vector2) -> void:
+	var s: Dictionary = bench.deck_state()
+	var items: Array[Dictionary] = [_deck_item()]
+	if s.connected:
+		if s.play:
+			items.append(RadialMenu.item("Stop", -1, "Let the PLAY key up.", _on_deck_key.bind("stop")))
+		else:
+			items.append(RadialMenu.item("Play", -1, "The tape turns when the computer switches the motor on.",
+				_on_deck_key.bind("play")))
+		items.append(RadialMenu.item("Rewind", -1, "Back to the start of the tape.", _on_deck_key.bind("rewind")))
+	items.append(RadialMenu.item("Other cassette", -1, "Choose a .tap image in the settings.",
+		func() -> void: ui.settings.visible = true))
+	var at := int(s.position * s.seconds)
+	_show_menu(pos, "1530 datasette\n%s, %d:%02d of %d:%02d" % [s.tape, at / 60, at % 60,
+		int(s.seconds) / 60, int(s.seconds) % 60], items)
+
+
+func _on_deck_key(key: String) -> void:
+	bench.deck_key(key)
+	_show_deck(0.0)
+
+
+func _show_deck(delta: float) -> void:
+	Datasette.show_state(datasette, bench.deck_state(), delta)
+
+
+## The plug sits on the edge of the board or lies by the datasette.
+func _place_deck_cable() -> void:
+	var port: Variant = null
+	if bench.deck_state().connected and component_nodes.has("CN3"):
+		port = component_nodes.CN3.global_transform.orthonormalized()
+	Datasette.lay_cable(datasette, port)
 
 
 ## The on/off state of a hand tool.
@@ -3587,12 +4235,89 @@ func _place_leads() -> void:
 			l.node.queue_free()
 			l.node = null
 		var shown: bool = lead_held == "logic" if lead == "logic" else ui.has("meter_panel") and ui.meter_panel.visible
-		if not shown or l.part == "":
+		if lead == "black" and l.part == "":
+			if shown and _carried == null:
+				_draw_ground_clip()
+			continue
+		# The black probe left on a pin counts for the readings from the menus too.
+		if not (shown or lead == "black") or l.part == "":
 			continue
 		var tip := _tip_at(l.part, l.spot, 0.2 if lead == "red" else -0.2)
 		l.node = _lead_model(lead)
 		l.node.transform = Transform3D(Basis(Quaternion(Vector3.UP, tip.lean)), tip.spot)
 		add_child(l.node)
+
+
+## The black probe on the chassis: where the player clipped it, else on the
+## shield of the cartridge port, its usual place.
+func _draw_ground_clip() -> void:
+	var g: Dictionary = leads.black.ground
+	if g.is_empty():
+		if not component_nodes.has("CN6") or board_flipped:
+			return
+		var box: AABB = component_nodes.CN6.get_meta("pick")
+		g = {"flipped": false, "spot": component_nodes.CN6.get_parent().position
+			+ Vector3(box.position.x + 0.004, box.end.y, box.end.z - 0.004)}
+	if case_closed or g.flipped != board_flipped:
+		return
+	var l: Dictionary = leads.black
+	l.node = _lead_model("black")
+	l.node.transform = Transform3D(Basis(Quaternion(Vector3.UP, Vector3(-0.4, 1, -0.2).normalized())),
+		board_root.global_transform * g.spot)
+	add_child(l.node)
+
+
+## Clip the black probe to bare grounded metal; spot = world.
+func _clip_ground(name: String, spot: Vector3) -> void:
+	leads.black.ground = {"name": name, "spot": board_root.global_transform.affine_inverse() * spot, "flipped": board_flipped}
+	if _carried != null:
+		_carried.queue_free()
+		_carried = null
+	_put_lead("black", "")
+	_meter_take()
+	_say("The black probe is on GND, %s." % name)
+
+
+## Bare grounded metal under the mouse, {name, spot} or {}: the steel of the
+## modulator and the ports, the pads at the screw holes, the vias of GND.
+func _ground_under(pos: Vector2, hit: Dictionary) -> Dictionary:
+	var d: String = hit.get("d", "")
+	if d != "":
+		if GROUND_METAL.has(d) and hit.pad == "" and not board_flipped and bench.alternative(d) == "":
+			return {"name": GROUND_METAL[d], "spot": hit.pos}
+		return {}
+	var at: Variant = _board_hit(pos)
+	if at == null or hit.has("instrument"):
+		return {}
+	var mm := _board_mm(board_root.global_transform.affine_inverse() * at)
+	for g in board_model.ground_spots:
+		if mm.distance_to(Vector2(g[0], g[1])) <= g[2]:
+			return {"name": g[3], "spot": at}
+	return {}
+
+
+## The pin closest to a click that missed, within a finger's width on the
+## screen: like a hit on it, or {}.
+func _pin_near(pos: Vector2) -> Dictionary:
+	var best := {}
+	var least := PIN_REACH
+	var half: Vector2 = bench.board_size_mm() * 0.5
+	for d in board_model.footprints:
+		if not component_data.has(d) or _covered(d):
+			continue
+		for p in board_model.footprints[d].pads:
+			var pin := BoardModel.pin_for(component_data[d], p.n)
+			if pin < 0:
+				continue
+			var at: Vector3 = board_root.global_transform * Vector3((p.x - half.x) * MM,
+				BOARD_TOP + (0.0 if board_flipped else BoardModel.THICK), (p.y - half.y) * MM)
+			if camera.is_position_behind(at):
+				continue
+			var off := camera.unproject_position(at).distance_to(pos)
+			if off < least:
+				least = off
+				best = {"d": d, "pin": pin, "pad": p.n, "table": false, "pos": at}
+	return best
 
 
 ## A click on a leg, pad or joint with a probe in hand.
@@ -3682,8 +4407,8 @@ func _show_meter() -> void:
 		elif lead_held in ["red", "black"]:
 			hint = "Click a pin to move the %s probe." % lead_held
 	if lead_held == "black" and leads.black.part == "":
-		hint = "Click a pin for the black probe. The lead again: back to GND."
-	var where := {"red": "", "black": _black_name()}
+		hint = "Click a pin, or bare metal for GND: the cartridge port's shield, the modulator, a screw hole."
+	var where := {"red": "", "black": "on GND" if leads.black.part == "" and not leads.black.ground.is_empty() else _black_name()}
 	if red != "":
 		where.red = "%s pin %s" % [red, _pin_label(red, leads.red.pin)]
 	ui.meter_hint.text = hint
@@ -3928,7 +4653,7 @@ func _on_wait() -> void:
 func _on_thermal(on: bool) -> void:
 	thermal_on = on
 	if part_dust != null:  # dust would tint the false colours
-		part_dust.set_shader_parameter("level", 0.0 if on else BoardWear.level_for(case_id))
+		part_dust.set_shader_parameter("level", 0.0 if on else dirt.dust)
 	for d in photo_nodes:
 		photo_nodes[d].visible = not on
 	if on:
@@ -3992,6 +4717,7 @@ func _build_cleaning_buttons(box: Node) -> void:
 	var tips := {
 		"air": "Blows the loose dust off the board and the parts. Grease and soot stay.",
 		"alcohol": "Spray it on: for %d seconds the brush and the swabs can work there.\nMachine off." % Cleaning.WET_S,
+		"contact": "Takes the oxide off the contacts of a connector or a chip's socket.\nClick the part. Machine off.",
 		"brush": "Scrubs grime, soot and dried electrolyte off. Only on a spot wet with alcohol.\nLeaves a thin film. Machine off.",
 		"swab": "Small and thorough, takes the last film off. Only on a spot wet with alcohol.\nMachine off.",
 	}
@@ -3999,7 +4725,7 @@ func _build_cleaning_buttons(box: Node) -> void:
 		var b := Button.new()
 		b.toggle_mode = true
 		b.button_group = group
-		b.text = "%s  ·%d" % [Cleaning.TOOLS[key].name, costs.get("measure", 1)]
+		b.text = "%s  ·%d" % [Cleaning.TOOLS[key].name, costs.get("clean_contacts" if key == "contact" else "measure", 1)]
 		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		b.tooltip_text = tips[key] + "\nHold the left button and move over the board."
 		b.toggled.connect(func(on: bool) -> void:
@@ -4068,7 +4794,15 @@ func _clean_press(pos: Vector2) -> bool:
 		_clean_hint = "Switch the power off first."
 		_show_clean_state()
 		return true
-	if not _clean_paid:
+	if clean_tool == "contact":
+		var d: String = _hit_at(pos).get("d", "")
+		if d == "":
+			_clean_hint = "Spray it on a connector or on a chip in a socket."
+			_show_clean_state()
+			return true
+		_on_clean_contacts(d)
+		_show_result(ui.log.text, pos)
+	elif not _clean_paid:
 		_clean_paid = true
 		bench.use_cleaning_tool(Cleaning.TOOLS[clean_tool].name)
 		_refresh()
@@ -4094,6 +4828,7 @@ func _clean_move(pos: Vector2) -> void:
 	var at := _board_mm(board_root.global_transform.affine_inverse() * p)
 	var worked := cleaning.stroke(clean_tool, 1 if board_flipped else 0, _wipe_at, at)
 	_wipe_at = at
+	_save_soon()
 	_clean_hint = "" if worked else "It is dry here: spray alcohol first."
 	_show_clean_state()
 

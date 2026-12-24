@@ -9,6 +9,8 @@
 //! Looking up documentation is free on purpose: reading the datasheet is what
 //! a good technician does first.
 
+use serde::{Deserialize, Serialize};
+
 use crate::board::{ComponentDef, ComponentKind};
 use crate::case::{Case, CaseOutcome};
 
@@ -94,6 +96,12 @@ pub fn is_plugged(c: &ComponentDef) -> bool {
 /// Opening the keyboard (its many small screws) and cleaning the contacts.
 pub const COST_CLEAN_KEYS: u32 = 4;
 
+/// Contact cleaner on one connector or socket, worked in and wiped off.
+pub const COST_CLEAN_CONTACTS: u32 = 2;
+
+/// Pry the lid off the RF modulator; it goes back on for free.
+pub const COST_LID: u32 = 2;
+
 /// Pulling a chip from its socket with an IC puller, or plugging one in.
 pub const COST_SOCKET_SWAP: u32 = 1;
 /// Extra over soldering the pins: cutting and seating a new socket.
@@ -126,6 +134,16 @@ pub fn install_cost(c: &ComponentDef, socketed: bool, fit_socket: bool) -> u32 {
     }
 }
 
+/// Fit an alternative part: what is there comes out, the other one goes in.
+/// The can of the modulator has eight legs and four thick lugs.
+pub fn alternative_cost(c: &ComponentDef, removed: bool, socketed: bool) -> u32 {
+    if c.kind == ComponentKind::Connector {
+        return chip_cost(12);
+    }
+    let out = if removed { 0 } else { remove_cost(c, socketed) };
+    out + install_cost(c, socketed, false)
+}
+
 /// Default budget for a case: twice the ideal path, so it is never tight.
 pub fn default_budget(case: &Case) -> u32 {
     let Some(board) = crate::builtin::board(&case.board) else {
@@ -143,14 +161,14 @@ pub fn default_budget(case: &Case) -> u32 {
 }
 
 /// One charged action, for the work log.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Entry {
     pub action: String,
     pub cost: u32,
 }
 
 /// Running account of effort spent on one case.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Ledger {
     budget: u32,
     spent: u32,

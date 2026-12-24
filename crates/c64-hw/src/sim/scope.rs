@@ -8,7 +8,7 @@
 //! near 1.4 V with noise. The scope triggers on a falling edge of the probed
 //! net, or of another one, so that two channels keep their phase.
 
-use super::signals::{COLOR_BIAS, SID_CAP_BIAS, XTAL_BIAS};
+use super::signals::{SID_CAP_BIAS, XTAL_BIAS};
 use super::*;
 use crate::machine::{CYCLES_PER_LINE, Edges, FRAME_H, FRAME_W, LINES_PER_FRAME, Level, VicBus};
 
@@ -39,6 +39,8 @@ enum Signal {
         high: f32,
         repeats: bool,
     },
+    /// The power-on reset: a level for each moment, and when it changed.
+    Once(Wave, f64),
     /// A formula, with its frequency per cycle where it has one.
     Analog(Wave, Option<f64>),
 }
@@ -76,9 +78,13 @@ impl Simulation {
         } else {
             self.signal(trigger.0, trigger.1)?.start(window, self.now())
         };
+        let on = self.power_on_at();
         Ok((0..columns)
             .map(|i| {
                 let t = start + i as f64 * dt;
+                if t < on {
+                    return (0.0, 0.0);
+                }
                 signal.range(t, t + dt)
             })
             .collect())
@@ -86,7 +92,51 @@ impl Simulation {
 
     /// Time of the machine in cycles.
     fn now(&self) -> f64 {
-        self.machine.as_ref().map_or(0.0, |m| m.cycles() as f64)
+        self.machine
+            .as_ref()
+            .map_or(self.on_cycles as f64, |m| m.cycles() as f64)
+    }
+
+    /// When the power came on, on the same clock.
+    fn power_on_at(&self) -> f64 {
+        self.now() - self.on_cycles as f64
+    }
+
+    /// The nets of the power-on reset chain as they went since power-on.
+    fn reset_signal(&self, net: &str) -> Option<Signal> {
+        let on = self.power_on_at();
+        if self.reset_cycles() == Some(0) {
+            return None; // not on this board
+        }
+        let release = self.reset_cycles().map(|c| on + c as f64);
+        let (before, after) = match net {
+            "RESET_RC" => {
+                let (end, tau) = self.rc_curve(net)?;
+                let wave = move |t: f64| {
+                    let s = ((t - on) / PHI_HZ).max(0.0) as f32;
+                    if tau > 0.0 {
+                        end * (1.0 - (-s / tau).exp())
+                    } else {
+                        end
+                    }
+                };
+                return Some(Signal::Once(Box::new(wave), release.unwrap_or(on)));
+            }
+            "RESET" | "EXTRES" => (self.reset_level_if(false), self.reset_level_if(true)),
+            "RESET_N" => (self.schmitt_if(false), self.schmitt_if(true)),
+            _ => return None,
+        };
+        let high = self.logic_high();
+        let volts = move |l: LogicLevel, t: f64| match l {
+            LogicLevel::Low => LOGIC_LOW,
+            LogicLevel::High => high,
+            _ => floating(t),
+        };
+        let wave = move |t: f64| {
+            let charged = release.is_some_and(|r| t >= r);
+            volts(if charged { after } else { before }, t)
+        };
+        Some(Signal::Once(Box::new(wave), release.unwrap_or(on)))
     }
 
     fn logic_high(&self) -> f32 {
@@ -177,6 +227,9 @@ impl Simulation {
                 )
             }
             _ => {
+                if let Some(s) = self.reset_signal(net) {
+                    return Ok(s);
+                }
                 let level = self.net_level(net);
                 if level != LogicLevel::Low {
                     if let Some(s) = self.analog_signal(net, designator, pin)? {
@@ -255,9 +308,8 @@ impl Simulation {
                 square(MAINS_PER_CYCLE, self.logic_high(), LOGIC_LOW),
                 Some(MAINS_PER_CYCLE),
             ),
-            "VIC_LUM" | "VIC_COLOR" | "LUM_OUT" | "COLOR_OUT" | "COMP_OUT" if pulsing => {
-                self.video(net)
-            }
+            "VIC_LUM" | "VIC_COLOR" if pulsing => self.video(net),
+            n if pulsing && self.video_point(n).is_some() => self.video(net),
             _ => return Ok(None),
         }))
     }
@@ -286,13 +338,16 @@ impl Simulation {
     fn video(&self, net: &str) -> Signal {
         let frame = self.machine.as_ref().map(Machine::frame);
         let (sync, black, white) = match net {
-            "VIC_LUM" => (0.6, 1.1, 2.6),
+            "VIC_LUM" | "MOD_LUM_E" | "MOD_LUM_F" => (0.6, 1.1, 2.6),
+            "MOD_LUM_B" => (1.25, 1.75, 3.25),
             _ => (0.0, 0.3, 1.0),
         };
+        let bias = self.analog_volts(net).unwrap_or(0.0);
+        let (picture_there, colour_there) = self.tv_gets();
         let (luma, chroma, chroma_bias) = match net {
-            "VIC_COLOR" => (false, 0.5, COLOR_BIAS),
-            "COLOR_OUT" => (false, 0.3, 0.0),
-            "COMP_OUT" => (true, 0.3, 0.0),
+            "VIC_COLOR" | "MOD_COL_A" | "MOD_COL_B" | "MOD_COL_E" => (false, 0.5, bias),
+            "COLOR_OUT" => (false, 0.3, bias),
+            "COMP_OUT" => (picture_there, if colour_there { 0.3 } else { 0.0 }, bias),
             _ => (true, 0.0, 0.0),
         };
         Signal::Analog(
@@ -359,6 +414,12 @@ impl Signal {
                     .or_else(|| falls.next());
                 edge.unwrap_or(latest) - window * PRE_TRIGGER
             }
+            // Like a single shot: with a slow timebase the last power-on
+            // stays on the screen, once it is complete.
+            Signal::Once(_, at) if window >= SINGLE_SHOT_S * PHI_HZ => {
+                (at - 0.4 * window).min(now - window)
+            }
+            Signal::Once(..) => now - window,
             // On a start of a period: the picture stands still.
             Signal::Analog(_, Some(f)) => (latest.max(0.0) * f).floor() / f,
             // Sound and video: on a line of the frame with text in it.
@@ -415,6 +476,10 @@ impl Signal {
                     k += 1;
                 }
             }
+            Signal::Once(wave, _) => {
+                see(wave(from));
+                see(wave(to));
+            }
             Signal::Analog(wave, f) => {
                 // Enough samples to meet every period in the slice.
                 let periods = f.unwrap_or(1.0) * (to - from);
@@ -429,6 +494,8 @@ impl Signal {
 }
 
 const LOGIC_LOW: f32 = 0.1;
+/// Screens at least this long (seconds) keep the last power-on.
+const SINGLE_SHOT_S: f64 = 0.5;
 
 /// Start of raster line 60, the second row of text, in cycles.
 const TEXT_LINE: f64 = 60.0 * CYCLES_PER_LINE as f64;
@@ -564,7 +631,7 @@ mod tests {
         s.insert_cartridge(crate::machine::Cartridge::diagnostic())
             .unwrap();
         s.set_power(true);
-        s.run(250 * crate::machine::CYCLES_PER_FRAME);
+        s.run(265 * crate::machine::CYCLES_PER_FRAME);
         let (lo, hi) = span(&s.scope("U9", 27, 10e-3, 200).unwrap());
         assert!(hi - lo > 0.3, "{lo}..{hi}");
     }
@@ -597,6 +664,7 @@ mod tests {
     #[test]
     fn every_connected_pin_shows_something_on_a_healthy_board() {
         let mut s = on(vec![]);
+        s.lid_off = true;
         // Past what only happens during the start.
         s.settle();
         s.settle();

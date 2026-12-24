@@ -1,0 +1,56 @@
+id = "065_barn_find"
+board = "250469"
+title = "Found in a barn"
+customer = "I found it in a barn, under a tarpaulin. Somebody had put all the big chips in sockets. The light comes on and the screen stays black. Can anything be saved?"
+difficulty = 5
+# Three oxidised contacts, no bad chip.
+faults = [
+  { kind = "dirty_contact", component = "U4", pin = 22 },
+  { kind = "dirty_contact", component = "U9", pin = 28 },
+  { kind = "dirty_contact", component = "CN4", pin = 5 },
+]
+sockets = ["U4", "U7", "U9", "U6"]
+background = """
+No part is broken. Moisture got into the sockets and connectors: the ROM U4 has
+no chip select, so the computer does not start. Behind that hide a SID without
+its 9 V and a serial port without DATA. With old socketed machines the first
+step costs next to nothing: reseat the chips or spray the sockets, clean the
+connectors, and only then measure. The three contacts are made up for the game.
+"""
+sources = [
+  "https://www.ifixit.com/Wiki/Commodore_64_Troubleshooting (oxidized sockets)",
+  "https://retrotechwiki.com/Commodore_64C_General_Maintenance (reseat the socketed chips, clean the connectors)",
+]
+
+# What Petr says when the player calls him, in the order of the repair (see hints.rs).
+[[hints]]
+to = "U4"
+done = ["Plug repr-comdr diagnostic cartridge", "U4 pin 22", "Magnify U4"]
+say = "A barn, and sockets everywhere. Is the heart of it alive? Try the diagnostic cartridge."
+
+[[hints]]
+to = "U4"
+done = ["U4 pin 22", "Magnify U4"]
+say = "It runs from the cartridge, so what about the ROM? Probe its chip select on the leg, U4 pin 22."
+
+[[hints]]
+to = "U4"
+say = "The leg hangs in the air. Contact cleaner on U4, or pull it out and plug it back in."
+
+[[hints]]
+to = "U9"
+done = ["U9 pin 28", "Magnify U9"]
+say = "It starts. No sound: measure the 9 V on the leg, U9 pin 28."
+
+[[hints]]
+to = "U9"
+say = "The same thing again. Contact cleaner on U9."
+
+[[hints]]
+to = "CN4"
+done = ["Magnify CN4"]
+say = "Now the drive doesn't answer. The chips are good, so look at the serial connector CN4 with the magnifier."
+
+[[hints]]
+to = "CN4"
+say = "Pin 5 is dark. Contact cleaner on CN4 and you're done."

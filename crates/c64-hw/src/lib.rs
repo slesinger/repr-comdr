@@ -14,9 +14,12 @@
 //! - [`case`]: a repair case = board + hidden faults + customer story.
 //! - [`effort`]: effort points the player spends, budget and rating.
 //! - [`hints`]: advice for a stuck player, following the work done so far.
+//! - [`save`]: an unfinished job as text, to carry on another day.
+//! - [`alternatives`]: modern parts to fit for fun.
 //! - [`drive`], [`d64`]: a disk drive on the serial bus and its disks.
 //! - [`docs`]: links to datasheets and schematics for each part.
 
+pub mod alternatives;
 pub mod asm;
 pub mod board;
 pub mod cartridge;
@@ -32,8 +35,10 @@ pub mod hints;
 pub mod machine;
 pub mod network;
 pub mod pla;
+pub mod save;
 pub mod sid;
 pub mod sim;
+pub mod tape;
 mod vic;
 
 pub use board::{Board, ComponentDef, ComponentKind, PinDef};
@@ -109,6 +114,15 @@ pub mod builtin {
         include_str!("../data/cases/058_both_rams_and_more.toml"),
         include_str!("../data/cases/059_the_brick_did_it.toml"),
         include_str!("../data/cases/060_botched_sockets.toml"),
+        include_str!("../data/cases/061_sid_in_a_socket.toml"),
+        include_str!("../data/cases/062_green_keyboard_plug.toml"),
+        include_str!("../data/cases/063_tape_wont_turn.toml"),
+        include_str!("../data/cases/064_half_a_plug.toml"),
+        include_str!("../data/cases/065_barn_find.toml"),
+        include_str!("../data/cases/066_snow_with_music.toml"),
+        include_str!("../data/cases/067_grey_composite.toml"),
+        include_str!("../data/cases/068_no_colour_at_all.toml"),
+        include_str!("../data/cases/069_loose_can.toml"),
     ];
 
     pub fn board(id: &str) -> Option<Board> {

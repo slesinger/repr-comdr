@@ -1,6 +1,7 @@
 //! GDExtension entry point. Keeps Godot types at the edge: all logic lives in
 //! `c64-hw`, this crate only converts to/from Variants.
 
+use c64_hw::alternatives;
 use c64_hw::case::{self, Case};
 use c64_hw::d64::Disk;
 use c64_hw::disk_tools;
@@ -9,6 +10,8 @@ use c64_hw::effort::{self, Ledger};
 use c64_hw::firmware::Firmware;
 use c64_hw::hints::{self, Advice};
 use c64_hw::machine::{CYCLES_PER_FRAME, Cartridge};
+use c64_hw::save;
+use c64_hw::tape::Tape;
 use c64_hw::{Audio, CaseOutcome, Install, LogicLevel, Screen, Simulation, TapeMotor, builtin};
 use godot::prelude::*;
 
@@ -33,6 +36,9 @@ pub struct RepairBench {
     /// the drive is plugged in, the disk is in there.
     #[init(val = disk_tools::disk())]
     disk: Disk,
+    /// The cassette for the datasette, in the same way.
+    #[init(val = disk_tools::tape())]
+    tape: Tape,
     #[init(val = DocIndex::builtin())]
     docs: DocIndex,
     base: Base<RefCounted>,
@@ -147,6 +153,31 @@ impl RepairBench {
         true
     }
 
+    /// The job as text for the save file (#135), "" = no job.
+    #[func]
+    fn save_job(&self) -> GString {
+        let (Some(case), Some(sim), Some(effort)) = (&self.case, &self.sim, &self.effort) else {
+            return GString::new();
+        };
+        GString::from(save::write(case, sim, effort, &self.hints_given).as_str())
+    }
+
+    /// Carry on with a job from `save_job`; the machine comes switched off.
+    /// False if the text cannot be used, then nothing changes.
+    #[func]
+    fn restore_job(&mut self, text: GString) -> bool {
+        let Some(mut job) = save::read(&text.to_string()) else {
+            return false;
+        };
+        job.sim.set_firmware(self.firmware.clone());
+        self.take_disk();
+        self.sim = Some(job.sim);
+        self.effort = Some(job.effort);
+        self.hints_given = job.hints_given;
+        self.case = Some(job.case);
+        true
+    }
+
     #[func]
     fn case_info(&self) -> VarDictionary {
         let mut d = VarDictionary::new();
@@ -180,6 +211,7 @@ impl RepairBench {
             d.set("unreadable", unreadable);
             d.set("off_board", c.off_board);
             d.set("plugged", effort::is_plugged(c));
+            d.set("inside", c.inside.as_deref().unwrap_or(""));
             d.set("connector", c.kind == c64_hw::ComponentKind::Connector);
             d.set("pos_mm", Vector2::new(c.pos_mm[0], c.pos_mm[1]));
             d.set("size_mm", Vector2::new(c.size_mm[0], c.size_mm[1]));
@@ -269,6 +301,33 @@ impl RepairBench {
                     .collect()
             })
             .unwrap_or_default()
+    }
+
+    /// The TV's picture has its colours. True while there is no picture.
+    #[func]
+    fn colour(&self) -> bool {
+        self.sim.as_ref().is_none_or(|s| s.symptoms().colour)
+    }
+
+    /// The lid of the RF modulator is off.
+    #[func]
+    fn lid_off(&self) -> bool {
+        self.sim.as_ref().is_some_and(Simulation::lid_off)
+    }
+
+    /// Take the lid off the RF modulator, or put it back. "" or the reason.
+    #[func]
+    fn set_lid(&mut self, off: bool) -> GString {
+        match self.sim.as_mut().map(|s| s.set_lid(off)) {
+            None => GString::from("no case loaded"),
+            Some(Ok(())) => {
+                if off {
+                    self.charge("Open the modulator", effort::COST_LID);
+                }
+                GString::new()
+            }
+            Some(Err(e)) => GString::from(e.as_str()),
+        }
     }
 
     /// "off" | "dead_keys" | "ok": typing at READY works for every key.
@@ -708,6 +767,68 @@ impl RepairBench {
         GString::new()
     }
 
+    /// Plug the datasette into the cassette port or pull it out. "" or the
+    /// reason.
+    #[func]
+    fn connect_deck(&mut self, on: bool) -> GString {
+        let Some(s) = self.sim.as_mut() else {
+            return GString::from("no case loaded");
+        };
+        if on {
+            s.connect_deck(self.tape.clone());
+            self.charge("Plug in the datasette", effort::COST_CARTRIDGE);
+        } else {
+            s.disconnect_deck();
+        }
+        GString::new()
+    }
+
+    /// Press a key of the datasette: "play", "stop" or "rewind".
+    #[func]
+    fn deck_key(&mut self, key: GString) {
+        let Some(d) = self.sim.as_mut().and_then(Simulation::deck_mut) else {
+            return;
+        };
+        match key.to_string().as_str() {
+            "play" => d.set_play(true),
+            "rewind" => d.rewind(),
+            _ => d.set_play(false),
+        }
+    }
+
+    /// The datasette: connected, play (the key is down), turning, position
+    /// (0 to 1), tape (its name), seconds (playing time).
+    #[func]
+    fn deck_state(&self) -> VarDictionary {
+        let mut d = VarDictionary::new();
+        let deck = self.sim.as_ref().and_then(Simulation::deck);
+        d.set("connected", deck.is_some());
+        d.set("play", deck.is_some_and(|x| x.play()));
+        d.set("turning", deck.is_some_and(|x| x.turning()));
+        d.set("position", deck.map_or(0.0, |x| x.position()));
+        d.set("tape", &GString::from(self.tape.name.as_str()));
+        d.set("seconds", self.tape.seconds());
+        d
+    }
+
+    /// The player's own .tap image; no data brings our cassette back. "" or
+    /// the reason, then the cassette stays.
+    #[func]
+    fn set_own_tape(&mut self, name: GString, data: PackedByteArray) -> GString {
+        self.tape = if data.is_empty() {
+            disk_tools::tape()
+        } else {
+            match Tape::from_file(&name.to_string(), data.as_slice()) {
+                Ok(t) => t,
+                Err(e) => return GString::from(e.as_str()),
+            }
+        };
+        if let Some(d) = self.sim.as_mut().and_then(Simulation::deck_mut) {
+            d.insert(self.tape.clone());
+        }
+        GString::new()
+    }
+
     /// Open the keyboard and clean its contacts (machine off). "" or the
     /// reason.
     #[func]
@@ -719,6 +840,33 @@ impl RepairBench {
                 GString::new()
             }
             Some(Err(e)) => GString::from(e.as_str()),
+        }
+    }
+
+    /// Contact cleaner on a connector or a chip's socket (machine off). ""
+    /// or the reason. Charged whether the contacts were bad or not.
+    #[func]
+    fn clean_contacts(&mut self, designator: GString) -> GString {
+        let d = designator.to_string();
+        match self.sim.as_mut().map(|s| s.clean_contacts(&d)) {
+            None => GString::from("no case loaded"),
+            Some(Ok(_)) => {
+                self.charge(
+                    format!("Contact cleaner on {d}"),
+                    effort::COST_CLEAN_CONTACTS,
+                );
+                GString::new()
+            }
+            Some(Err(e)) => GString::from(e.as_str()),
+        }
+    }
+
+    /// A joystick in control port 1 or 2: `bits` = up 1, down 2, left 4,
+    /// right 8, fire 16; 0 lets go of everything.
+    #[func]
+    fn joystick(&mut self, port: i64, bits: i64) {
+        if let Some(s) = self.sim.as_mut() {
+            s.set_joystick(if port == 1 { 1 } else { 2 }, bits as u8 & 0x1F);
         }
     }
 
@@ -968,7 +1116,7 @@ impl RepairBench {
     fn frame_rgba(&self) -> PackedByteArray {
         self.sim
             .as_ref()
-            .and_then(Simulation::frame)
+            .and_then(Simulation::tv_frame)
             .map(|f| PackedByteArray::from(f.rgba.as_slice()))
             .unwrap_or_default()
     }
@@ -1109,6 +1257,66 @@ impl RepairBench {
         }
     }
 
+    /// The other parts that go into this place (#134): id, name, about and
+    /// cost of each, and "original" once one of them is in.
+    #[func]
+    fn alternatives(&self, designator: GString) -> Array<VarDictionary> {
+        let mut out = Array::new();
+        let d = designator.to_string();
+        let Some((s, c)) = self
+            .sim
+            .as_ref()
+            .and_then(|s| Some((s, s.board().component(&d)?)))
+        else {
+            return out;
+        };
+        let cost = effort::alternative_cost(c, s.is_removed(&d), s.is_socketed(&d));
+        let now = s.alternative(&d);
+        let mut add = |id: &str, name: &str, about: &str| {
+            let mut e = VarDictionary::new();
+            e.set("id", id);
+            e.set("name", name);
+            e.set("about", about);
+            e.set("cost", i64::from(cost));
+            out.push(&e);
+        };
+        for a in alternatives::for_part(&d).filter(|a| Some(*a) != now) {
+            add(a.id, a.name, a.about);
+        }
+        if now.is_some() {
+            add(alternatives::ORIGINAL, "Original part", c.part.as_str());
+        }
+        out
+    }
+
+    /// Name of the alternative part in this place, "" = the original.
+    #[func]
+    fn alternative(&self, designator: GString) -> GString {
+        let s = self.sim.as_ref();
+        let a = s.and_then(|s| s.alternative(&designator.to_string()));
+        GString::from(a.map_or("", |a| a.name))
+    }
+
+    /// Fit one of `alternatives`. "" or the reason.
+    #[func]
+    fn fit_alternative(&mut self, designator: GString, id: GString) -> GString {
+        let (d, id) = (designator.to_string(), id.to_string());
+        let Some(s) = self.sim.as_mut() else {
+            return GString::from("no case loaded");
+        };
+        let cost = s.board().component(&d).map_or(0, |c| {
+            effort::alternative_cost(c, s.is_removed(&d), s.is_socketed(&d))
+        });
+        match s.fit_alternative(&d, &id) {
+            Ok(()) => {
+                let name = alternatives::by_id(&id).map_or("original part", |a| a.name);
+                self.charge(format!("Fit {name} as {d}"), cost);
+                GString::new()
+            }
+            Err(e) => GString::from(e.as_str()),
+        }
+    }
+
     /// Effort points for `try_chip`: into the other machine's socket and out
     /// again, plus desoldering and refitting when it sits in our board.
     #[func]
@@ -1228,6 +1436,8 @@ impl RepairBench {
         d.set("bridge", i64::from(effort::COST_BRIDGE));
         d.set("hint", i64::from(effort::COST_HINT));
         d.set("clean_keys", i64::from(effort::COST_CLEAN_KEYS));
+        d.set("lid", i64::from(effort::COST_LID));
+        d.set("clean_contacts", i64::from(effort::COST_CLEAN_CONTACTS));
         d
     }
 

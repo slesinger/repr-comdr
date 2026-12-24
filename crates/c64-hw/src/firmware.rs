@@ -63,6 +63,38 @@ impl Firmware {
         .clone()
     }
 
+    /// The same firmware with a KERNAL that starts with light green letters on
+    /// black: ours assembled with other colours, or three bytes patched in
+    /// the original one. An unknown KERNAL stays as it is.
+    pub fn night(&self) -> Firmware {
+        static NIGHT: OnceLock<Vec<u8>> = OnceLock::new();
+        const GREEN: u8 = 13;
+        let mut fw = self.clone();
+        if !self.has_basic() {
+            fw.kernal = NIGHT
+                .get_or_init(|| {
+                    let src = KERNAL_SOURCE
+                        .replace("LBLUE    = 14", "LBLUE    = 13")
+                        .replace("\nBLUE     = 6", "\nBLUE     = 0")
+                        .replace(
+                            ".byte LBLUE                     ; $D020",
+                            ".byte BLUE ; $D020",
+                        )
+                        .replace("OPEN KERNAL", "NITE KERNAL");
+                    assemble_builtin("kernal.s", &src).window(0xE000, 0x2000)
+                })
+                .clone();
+            return fw;
+        }
+        // $E535 text colour, $ECD9 border, $ECDA background.
+        for (at, was, new) in [(0x0535, 14, GREEN), (0x0CD9, 14, 0), (0x0CDA, 6, 0)] {
+            if fw.kernal[at] == was {
+                fw.kernal[at] = new;
+            }
+        }
+        fw
+    }
+
     /// The player's own ROM images (dumped from their machine). BASIC and
     /// KERNAL come together, each as 8 KB or as the 16 KB of the 250469's
     /// combined ROM; an empty image keeps our own.
@@ -104,7 +136,7 @@ impl Firmware {
 
     /// The board runs the player's KERNAL and BASIC.
     pub fn has_basic(&self) -> bool {
-        self.kernal != Firmware::open().kernal
+        self.basic != Firmware::open().basic
     }
 }
 

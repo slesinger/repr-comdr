@@ -1,0 +1,32 @@
+id = "066_snow_with_music"
+board = "250469"
+title = "Snow with music"
+customer = "The TV shows only snow, as if nothing was plugged in. But my son typed blind and the game's music plays! I have tried three TVs and two cables."
+difficulty = 3
+faults = [ { kind = "open", component = "M1-Q2" } ]
+background = """
+The luminance pin of the VIC-II is too weak for a cable. In the can of the RF
+modulator an emitter follower, Q2, makes it strong enough for the A/V socket,
+sync included. With Q2 open nothing arrives at the TV, although the machine
+runs and plays. The signal is there on pin 15 of the VIC-II and on the base of
+Q2, but its emitter stays at 0 V. Made up for the game from the schematic.
+"""
+sources = [
+  "https://www.zimmers.net/anonftp/pub/cbm/schematics/computers/c64/modulator-251696.gif (modulator schematic 251696: the video amplifier)",
+  "https://www.zimmers.net/anonftp/pub/cbm/schematics/computers/c64/Modulator_MD6_VA3403_UE3603.jpg (the same stages in the MD6 modulators)",
+]
+
+# What Petr says when the player calls him, in the order of the repair (see hints.rs).
+[[hints]]
+to = "M1-Q2"
+done = ["U7 pin 15", "M1 pin 2"]
+say = "It plays, so it lives: the processor, the memory, even the VIC. Only the picture gets lost on the way to the TV. Scope the VIC, U7 pin 15."
+
+[[hints]]
+to = "M1-Q2"
+done = ["M1-Q2 pin 3", "M1-Q2 pin 1"]
+say = "The picture leaves the VIC and goes into the can of the modulator, M1 pin 2. It never comes out on pin 5. So take the lid off and follow it: D2, then the transistor M1-Q2."
+
+[[hints]]
+to = "M1-Q2"
+say = "Signal on the base, 5 V on the collector, nothing on the emitter. Swap the transistor M1-Q2."

@@ -14,6 +14,8 @@ pub(super) struct Filter {
     /// Cutoff register, 11 bits, and resonance, 4 bits.
     fc: u32,
     res: u8,
+    /// The 6581's curve instead of the 8580's straight line.
+    old_curve: bool,
     /// Gain per cycle and the part kept per cycle, of each integrator.
     integ: [(f32, f32); 2],
     damp: f32,
@@ -27,6 +29,7 @@ impl Filter {
             caps: [FilterCap::NOMINAL; 2],
             fc: 0,
             res: 0,
+            old_curve: false,
             integ: [(0.0, 1.0); 2],
             damp: 1.0,
             bp: 0.0,
@@ -38,6 +41,11 @@ impl Filter {
 
     pub fn set_caps(&mut self, caps: [FilterCap; 2]) {
         self.caps = caps;
+        self.update();
+    }
+
+    pub fn set_old_curve(&mut self, on: bool) {
+        self.old_curve = on;
         self.update();
     }
 
@@ -53,7 +61,13 @@ impl Filter {
 
     fn update(&mut self) {
         let dt = 1.0 / PAL_CLOCK_HZ;
-        let base = FC_MIN_HZ + (FC_MAX_HZ - FC_MIN_HZ) * f64::from(self.fc) / 2047.0;
+        let x = f64::from(self.fc) / 2047.0;
+        let base = if self.old_curve {
+            // Hardly moves at first, then opens quickly (estimate).
+            200.0 + (FC_MAX_HZ - 200.0) * x.powi(3)
+        } else {
+            FC_MIN_HZ + (FC_MAX_HZ - FC_MIN_HZ) * x
+        };
         self.integ = self.caps.map(|cap| match cap {
             FilterCap::Shorted => (0.0, 0.0),
             FilterCap::Present { pf, leak_ohms } => {
