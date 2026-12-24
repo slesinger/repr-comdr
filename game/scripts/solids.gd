@@ -164,6 +164,50 @@ static func turned(profile: PackedVector2Array, segments := 40, inside := false)
 	return mesh
 
 
+## A flat body with rounded corners and edges, standing on y = 0. Radii of the
+## corners at -Z (`r_back`) and +Z (`r_front`), of the edges below and above.
+static func slab(size: Vector3, r_back: float, r_front: float, below: float, above: float) -> ArrayMesh:
+	const STEPS := 6
+	var rows := []  # inset, height, slope of the normal
+	for i in STEPS + 1:
+		var a := PI / 2.0 * (1.0 - float(i) / STEPS)
+		rows.append([below * (1.0 - cos(a)), below * (1.0 - sin(a)), -a])
+	for i in STEPS + 1:
+		var a := PI / 2.0 * i / STEPS
+		rows.append([above * (1.0 - cos(a)), size.y - above * (1.0 - sin(a)), a])
+	var v := PackedVector3Array()
+	var n := PackedVector3Array()
+	var idx := PackedInt32Array()
+	for row: Array in rows:
+		for corner in 4:  # +X +Z, -X +Z, -X -Z, +X -Z
+			var r := r_front if corner < 2 else r_back
+			var middle := Vector3((size.x / 2.0 - r) * (1.0 if corner in [0, 3] else -1.0), row[1],
+				(size.z / 2.0 - r) * (1.0 if corner < 2 else -1.0))
+			for i in STEPS + 1:
+				var a := PI / 2.0 * (corner + float(i) / STEPS)
+				var out := Vector3(cos(a), 0, sin(a))
+				v.append(middle + out * (r - row[0]))
+				n.append(out * cos(row[2]) + Vector3.UP * sin(row[2]))
+	var around := 4 * (STEPS + 1)
+	for row in rows.size() - 1:
+		for i in around:
+			var next := (i + 1) % around
+			var q := [row * around + i, row * around + next, (row + 1) * around + i, (row + 1) * around + next]
+			for c: int in [0, 1, 2, 1, 3, 2]:
+				idx.append(q[c])
+	var top := (rows.size() - 1) * around
+	for i in range(1, around - 1):
+		idx.append_array([0, i + 1, i, top, top + i, top + i + 1])
+	var a := []
+	a.resize(Mesh.ARRAY_MAX)
+	a[Mesh.ARRAY_VERTEX] = v
+	a[Mesh.ARRAY_NORMAL] = n
+	a[Mesh.ARRAY_INDEX] = idx
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, a)
+	return mesh
+
+
 ## Everything collected so far as one node.
 func commit(name: String) -> MeshInstance3D:
 	var mesh := ArrayMesh.new()

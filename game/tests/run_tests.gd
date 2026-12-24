@@ -1809,6 +1809,11 @@ func _bench_tests(scene: Node) -> void:
 			and scene.ui.scope_hint.text.contains(["yellow", "blue"][i]), "takes its probe")
 	scene.ui.scope_panel.visible = false
 
+	var clock: MeshInstance3D = scene.instruments.phone.get_node("Lid/Clock")
+	check(clock.get_meta("shown").length() == 11, "the clock on the phone: " + clock.get_meta("shown"))
+	scene.Phone.show_clock(clock, "10-11", "09:05")
+	# Two marks, the segments of both rows, a dash and a colon of two dots.
+	check(clock.mesh.surface_get_array_len(0) == 24 * (2 + 12 + 1 + 23 + 2), "10-11 09:05 in segments")
 	scene._use_instrument("phone")
 	check(scene.ui.phone_panel.visible and scene.ui.petr.visible and scene.ui.petr.text.begins_with("Petr (expert)"),
 		"the address book: " + scene.ui.petr.text)

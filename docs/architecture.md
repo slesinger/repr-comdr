@@ -328,7 +328,10 @@ dílů v plechovce je vymyšlené a RF část se nesimuluje. Kvůli předpětí 
 Return to customer. Kliknutím se otevře adresář: Petr (rada za 68 bodů) a
 zákazník s náhodným jménem (uloží se s rozdělanou prací), který si buď přijde,
 nebo reklamuje. Zákazník chce počítač vcelku (#151, `_in_pieces`): zapojená
-klávesnice, žádný harness, víko na modulátoru a case. Prach nevadí.
+klávesnice, žádný harness, víko na modulátoru a case. Prach nevadí. Tvar (#161)
+je zlaté zaoblené véčko s krátkou anténkou (`Solids.slab`); červený displej na
+víku ukazuje skutečné datum a čas z počítače hráče. Místo značky a loga nese
+jméno hry.
 
 **Joystick (#152, #156, `joystick.gd`):** tvarem podle Competition Pro, rozměry jsou
 odhad a logo chybí. Patří do CN9 (port 1) nebo CN8 (port 2) a stahuje linky
