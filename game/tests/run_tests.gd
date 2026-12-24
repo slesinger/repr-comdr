@@ -1861,6 +1861,9 @@ func _bench_tests(scene: Node) -> void:
 func _workshop_tests(scene: Node) -> void:
 	var shop: Node3D = scene.workshop
 	check(shop.find_children("*", "CollisionObject3D", true, false).is_empty(), "nothing in the room catches the mouse")
+	for kind: String in ["wood", "plaster"]:
+		var picture: Texture2D = shop.Solids.material(kind).albedo_texture
+		check(picture is ImageTexture and picture.get_width() >= 512, "%s has its texture without an import" % kind)
 	check(shop.pieces.keys() == ["Shelves", "Cabinet", "WallShelves"], "furniture: %s" % [shop.pieces.keys()])
 	var on_wall := func(n: String) -> Rect2:
 		var b: AABB = shop._bounds[n]

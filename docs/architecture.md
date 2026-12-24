@@ -432,7 +432,9 @@ skříň, za stolem zeď s policemi a lampa na svorce. Nepořádek na nábytku s
 jen pár vykreslení. Nic z toho nemá kolizní těleso. Kus nábytku, který se dostane mezi
 kameru a to, na co se dívá, zmizí (`look_from`); lampa přitom svítí dál. Volná
 místa na zdi pro plakáty (#137) jsou v `POSTER_SPOTS`. Hrnek, blok a cín na stole
-jdou posouvat. Dub a omítku kreslí `tools/room_textures.py`.
+jdou posouvat. Dub a omítku kreslí `tools/room_textures.py`. Hra je
+čte přímo ze souborů, bez importu Godotu (`importer="keep"`), aby po `git pull`
+nechyběly.
 
 Světlo: 70 % dává místnost (ambient a dvě světla bez stínů), 30 % lampa se
 stíny, změřeno na šedé kartě na podložce. OpenGL a prohlížeč přičítají světlo se
